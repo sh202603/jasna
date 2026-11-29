@@ -2,13 +2,13 @@
 
 Windows で Jasna のセットアップを行い、**ソースから実行**する手順。
 
-> **ブランチとベース。** 本ガイドは `0.12.3+modi`（upstream `f652800a` = v0.12.3 タグ）の手順です。GPU スタックは `pyproject.toml` の upstream のピンに追従しています（torch 2.12.1+cu130 / torchvision 0.27.1+cu130 / torch-tensorrt 2.12.0 / tensorrt 10.16.1.11 / comfy-kitchen 0.2.38 / triton-windows 3.7.1 / ultralytics 8.4.96 以上）。本ブランチが足しているのは、`nvidia-vfx==0.2.0.0` の固定（upstream は無固定）、FP8 復元用の通常依存 `nvidia-cudnn-frontend` と Windows 用 `triton-windows>=3.7,<3.8`、`torchcodec` extra、任意の `nvidia-rtx` extra（torch 2.12.0 / torchvision 0.27.0 / torch-tensorrt-rtx 2.12.1）です。ブランチが upstream に加えている変更とその理由は [changes_vs_upstream.md](changes_vs_upstream.md) にあります。
+> **ブランチとベース。** 本ガイドは `0.12.4+modi`（upstream `d59f7e96` = v0.12.4 タグ）の手順です。GPU スタックのピンは upstream に追従しています（版は [5.3 節](#53-jasna-本体のインストール)）。ブランチが足している依存と、upstream に加えている変更とその理由は [changes_vs_upstream.md](changes_vs_upstream.md) にあります（依存は [8 節](changes_vs_upstream.md#8-ビルド依存パッケージング)）。
 >
-> **検証。** `0.12.3+modi` ベースは 2026-11-15〜16 に Windows で検証しました（Windows 11、RTX 5080 16 GB、ドライバ 621.24、Python 3.13.9。Linux は 2026-11-15）。ピンの変更も native コードの変更も無く、`0.12.1+modi` の venv に `pystray` を足しただけで、既存のエンジンをそのまま使っています。全テスト（素の upstream と失敗集合が完全一致）、CLI 実走 32 ケース（動画全体のアップスケール `--upscale rtx-super-res` と modi の経路の併用・拒否を含む）、LTX の中断と再開、実重みの LTX、GUI の全体アップスケールとフレーム生成の併用を確認しています。`0.12.2+modi` ベースは Linux のみ検証（2026-11-07）で、その項目は `0.12.3+modi` の Windows 検証に含まれます。前の `0.12.1+modi` ベースは 2026-11-03 に Windows で検証しました（Windows 11、RTX 5080 16 GB、ドライバ 617.42、Python 3.13.9、CUDA 13.2。Linux は 2026-11-02）。`safetensors>=0.6` が加わり、VALI フォークは `fc39271` へ進みます（wheel を作り直し `--reinstall` で入れ替える。版数は 4.8.8 のまま）。全テスト（素の upstream と失敗集合が完全一致）、CLI 実走 12 ケース、LTX の中断と再開、実重みの LTX と RTX Super Res、GUI の LTX 二次復元を確認しています。前の `0.11.3+modi` ベースは 2026-10-22 に実機検証しました（Windows 11、RTX 5060 Ti 16 GB、ドライバ 617.42、Python 3.13.9、CUDA 13.2）。v0.11.3 の差分にはピンの変更も native コードの変更も無く、`0.11.2+modi` の venv と既存のエンジンをそのまま使っています。全テスト（素の upstream と失敗集合を比較）、modi 機能の CLI 実走、`--ltx-crop-vsr rtx-super-res`、GUI の新しい確認ダイアログを確認しています。前の `0.11.2+modi` ベースは 2026-10-18 に別の機械（RTX 5080 16 GB）で検証しました。ベースごとの変化と検証の記録は[付録 B](#付録-b-本セットアップの履歴)にあります。Linux での検証は [building_linux.md](building_linux.md) を参照してください。
+> **検証。** 現ベース `0.12.4+modi` は 2026-11-27 に Windows で検証しました（Windows 11、RTX 5060 Ti 16 GB、ドライバ 621.14、Python 3.13.9）。全テスト、CLI 実走、LTX、GUI を確認しています。検証の内容と過去のベースの記録は[付録 B](#付録-b-本セットアップの履歴)に、Linux での検証は [building_linux.md](building_linux.md) にあります。
 >
 > **VALI は必須。** Windows では Kruk2 氏の VALI フォーク（`python_vali` 4.8.8）を自前でビルドして入れます（5.2 節）。`[nvidia]` extra は `python_vali==4.8.8` を固定していますが、4.8.8 は PyPI に公開されていません（PyPI の最新は 4.8.7 で、wheel は Linux 用だけ。2026-10-16 時点）。また jasna の VALI デコーダはフォークにしかない API を使います。そのため VS Build Tools と CUDA Toolkit が前提になります。
 >
-> **パッケージング。** このフォークはソースから実行します。実験的な Nuitka スクリプト（`scripts\build_nuitka.py`）で、本ガイドの venv から `jasna.exe` + `jasna-postprocess.exe` のスタンドアロン配布物を作れます（[frozen_build.md](frozen_build.md)、8 節）。LTX と支援者モデルは upstream の公式リリースでしか動きません。
+> **パッケージング。** このフォークはソースから実行します。実験的な Nuitka スクリプト（`scripts\build_nuitka.py`）で、本ガイドの venv から `jasna.exe` + `jasna-postprocess.exe` のスタンドアロン配布物を作れます（[frozen_build.md](frozen_build.md)、8 節）。リリース版の LTX 重み（暗号化されている）と支援者モデル（UNet 4x、SD 1.5）は upstream の公式リリースでしか動きません。平文の safetensors の LTX 重み（[kukkiri の重み](ltx_kukkiri.md)、[自前で学習したモデル](ltx_lora_training.md)）は、このフォークをソースから実行すれば動きます（frozen ビルドでは動きません）。
 
 ---
 
@@ -35,12 +35,15 @@ CLI（`ffmpeg.exe` / `ffprobe.exe`）だけなら gyan.dev の [release-full ビ
 - VALI フォークのビルド（5.2 節）がリンクする `include\` と `lib\`、wheel に同梱する `bin\` の DLL
 - torchcodec バックエンド（オプション）が実行時に必要とする FFmpeg の DLL 群（`bin\` の `avcodec-62.dll` 等）
 
+BtbN のリリースページには `n9.1` や `master` のビルドも並んでいます（2026-11-29 時点）。取るのは名前に **`n8.1`** が入ったものです。メジャーバージョンが 8 でない `ffprobe` は起動チェックが拒否します。
+
 展開して `bin\` を PATH に追加します:
 
 ```powershell
 $Workspace = "C:\jasna-dev"          # ← 任意のディレクトリ
 # https://github.com/BtbN/FFmpeg-Builds/releases から
 # ffmpeg-n8.1-latest-win64-gpl-shared-*.zip を取得し $Workspace\ffmpeg-n8.1-shared に展開
+# （n9.1 や master のビルドは使えない）
 
 $env:PATH = "$Workspace\ffmpeg-n8.1-shared\bin;$env:PATH"
 ffmpeg -version                      # ffmpeg version n8.1 (メジャー 8) が表示されること
@@ -60,7 +63,7 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools -e --source winget --
   --override "--wait --quiet --add ProductLang En-us --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
-NVIDIA ドライバ（610+）は NVIDIA 公式または NVIDIA App から導入する。CUDA Toolkit 13.x は NVIDIA 公式のインストーラーで入れる（既定の導入先は `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.2`）。
+NVIDIA ドライバ（610+）は NVIDIA 公式または NVIDIA App から導入する。CUDA Toolkit 13.x は NVIDIA 公式のインストーラーで入れる（既定の導入先は `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v<版数>`。13.2 なら `v13.2`）。
 
 ---
 
@@ -154,6 +157,8 @@ cd /d <ワークスペース>\vali
 REM -> dist\python_vali-4.8.8-cp313-cp313-win_amd64.whl
 ```
 
+`CUDA_PATH` の `v13.2` は、入れた CUDA Toolkit の版に合わせる。`C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\` の下にあるフォルダーの名前がそれである。`<ワークスペース>` は 2 節の `$Workspace` のパス（例: `C:\jasna-dev`）に置き換える。
+
 Linux と違い、Windows の wheel は FFmpeg の DLL 群を `python_vali\` 内に同梱するため（CMake の `PYPI_BUILD=0` 既定）、delvewheel は不要。wheel は 5.3 節で `--find-links` から入れる。
 
 ログの前半に `Trying 'Ninja (Visual Studio 18 2026 x64 v145)' generator - failure`、`error MSB8020`、`Configuring incomplete, errors occurred!` が何度か出る。これは scikit-build が使えるジェネレーターを順に試しているだけで、最後に `dist\` に wheel ができれば問題ない（5.1 節の最小構成の venv で、2026-10-16 にビルドと `DecodeSingleSurfaceAsyncDetailed` の存在を確認）。
@@ -211,7 +216,7 @@ uv pip install -e .[dev,nvidia,torchcodec] `
 
 **補足: FP8 復元バックエンドに追加のインストール手順は不要。** 依存 `nvidia-cudnn-frontend` と（Windows では）`triton-windows` は `pyproject.toml` の通常依存で、上記コマンドで一緒に入る。cuDNN ランタイム（9.17 以上）は torch cu130 wheel に同梱済み。機能は実行時 opt-in（`--fp8-recon`、FP8 対応 GPU sm89 以上が必要）で、使えない環境では TensorRT エンジンにフォールバックする。Windows 11 + RTX 5080 で実機検証済み。`--log-level info` で走らせると `CudnnFP8Upsample: enabled` が出る（既定の `--log-level error` ではこの行は出ない）。詳細は [fp8_recon.md](fp8_recon.md)。
 
-**任意: TensorRT-RTX フレーバー。** `nvidia` の代わりに `nvidia-rtx` extra を入れると、TensorRT スタックが TensorRT-RTX（JIT コンパイル）に切り替わり、エンジンビルドが分単位から秒単位になる。両 extra は 1 つの venv に共存できないため、専用 venv を使う。エンジンは `.rtx` タグ付きの名前（`.rtx.win`）でキャッシュされるため、両フレーバーで 1 つの `model_weights` ディレクトリを共有できる。`nvidia-rtx` extra は torch 2.12.0 / torchvision 0.27.0 を固定しており、`nvidia` extra（2.12.1 / 0.27.1）と版が違う。この venv にも 5.1 節のビルド用パッケージ（VALI wheel を venv ごとにビルドする場合）、5.3 節と同じ `--find-links`（`python_vali==4.8.8` も固定されている）、5.4 節の mmengine パッチが必要。詳細と実測値（Windows 11 / RTX 5060 Ti 検証済み）は [tensorrt_rtx.md](tensorrt_rtx.md)。
+**任意: TensorRT-RTX フレーバー。** `nvidia` の代わりに `nvidia-rtx` extra を入れると、TensorRT スタックが TensorRT-RTX（JIT コンパイル）に切り替わり、エンジンビルドが分単位から秒単位になる。両 extra は 1 つの venv に共存できないため、専用 venv を使う。エンジンは `.rtx` タグ付きの名前（`.rtx.win`）でキャッシュされるため、両フレーバーで 1 つの `model_weights` ディレクトリを共有できる。`nvidia-rtx` extra は torch 2.12.0 / torchvision 0.27.0 を固定しており、`nvidia` extra（2.12.1 / 0.27.1）と版が違う（torch-tensorrt-rtx は 2.12.1）。この venv にも 5.1 節のビルド用パッケージ（VALI wheel を venv ごとにビルドする場合）、5.3 節と同じ `--find-links`（`python_vali==4.8.8` も固定されている）、5.4 節の mmengine パッチが必要。詳細と実測値（Windows 11 / RTX 5060 Ti 検証済み）は [tensorrt_rtx.md](tensorrt_rtx.md)。
 
 
 ### 5.4 mmengine パッチの適用
@@ -247,7 +252,7 @@ Select-String -Path .venv\Lib\site-packages\mmengine\model\__init__.py -Pattern 
 
 ### 5.5 YOLO 検出モデルに追加パッケージは不要
 
-YOLO 系検出モデル（`lada-yolo-*`、`zelefans-vr-yolo-v2`）は、TensorRT エンジンをビルドする前に ultralytics が ONNX へエクスポートする。`onnx` は通常依存として入っており、エクスポートは `simplify=False` で走るため `onnxslim` も `onnxruntime` も要らない。RF-DETR モデルは事前ビルド済みの `.onnx` を TensorRT が直接パースする。
+YOLO 系検出モデル（`lada-yolo-*`、`zelefans-vr-yolo-v2`）は、TensorRT エンジンをビルドする前に ultralytics（通常依存。8.4.96 以上）が ONNX へエクスポートする。`onnx` は通常依存として入っており、エクスポートは `simplify=False` で走るため `onnxslim` も `onnxruntime` も要らない。RF-DETR モデルは事前ビルド済みの `.onnx` を TensorRT が直接パースする。
 
 
 ---
@@ -309,7 +314,7 @@ SwiftVR（`--secondary-restoration swiftvr` / `swiftvr-inline`。`--ltx-crop-vsr
 
 ```powershell
 cd $Workspace\jasna
-python -m jasna --version    # -> 0.12.3+modi
+python -m jasna --version    # -> 0.12.4+modi
 python -m jasna --help
 python -m jasna --input assets\test_clip1_1080p.mp4 --output $env:TEMP\out.mp4   # 短いクリップを処理
 python -m jasna              # GUI を起動（引数なし）
@@ -323,7 +328,19 @@ python -m jasna              # GUI を起動（引数なし）
 - NVIDIA ドライバが **610 以上**であること（起動チェックが拒否します）。
 - インストールパスが ASCII のみであること（起動時に強制。ユーザー名に非 ASCII を含む環境では展開先に注意）。
 
-> **最初の処理実行は遅い。** 初回使用時に GPU 向け TensorRT エンジンがコンパイルされる（15〜60 分）。`model_weights\` 内のウェイト隣（`<モデル名>_sub_engines\` 等）にキャッシュされ、以降は再利用される。v0.9.1 ベース以降のエンジンキャッシュはそのまま有効である（v0.11.1 までエンジン周りのコードは変わったが、TensorRT は 10.16.1.11 のままでエンジンのファイル名も同じ）。`--max-clip-size` の変更で再コンパイルされることもない。
+> **最初の処理実行は遅い。** 初回使用時に GPU 向け TensorRT エンジンがコンパイルされる（15〜60 分）。`model_weights\` 内のウェイト隣（`<モデル名>_sub_engines\` 等）にキャッシュされ、以降は再利用される。v0.9.1 ベース以降のエンジンキャッシュはそのまま有効である（TensorRT は 10.16.1.11 のまま）。v0.12.4 ベースからエンジンのファイル名に GPU のアーキテクチャが入った（RTX 50 系なら `.sm120.win.engine`）。それより前の名前のエンジンは最初に使うときに改名され、GPU が 1 枚の PC では再コンパイルは起きない（GPU が複数ある PC では改名されず、コンパイルし直しになる。[付録 B](#付録-b-本セットアップの履歴)）。`--max-clip-size` の変更で再コンパイルされることもない。
+
+### 7.1 次回からの起動
+
+1〜6 節は一度だけ行えばよい。次回からは、新しい PowerShell を開いて次の 3 行を実行する:
+
+```powershell
+cd C:\jasna-dev\jasna                # 2 節でクローンした場所
+.\.venv\Scripts\Activate.ps1         # venv を有効にする（プロンプトの先頭に (jasna) が付く）
+python -m jasna                      # GUI。CLI なら引数を付ける
+```
+
+1.1 節で ffmpeg の `bin\` をユーザー環境変数の `Path` に入れていない場合は、起動の前に同節の `$env:PATH = ...` の行も毎回実行する（`$env:PATH` への代入は、その PowerShell を閉じると消える）。
 
 ---
 
@@ -408,11 +425,11 @@ Windows は拡張モジュールの依存 DLL を `PATH` から探さないた�
 
 ベースごとのソース実行手順の変化と、本ガイドを Windows で検証した時点（新しい順）。不要になった手順は要約だけを残し、全文は本ファイルの git 履歴にあります。
 
-- **v0.12.4 ベース（2026-11-27 検証: Windows 11、RTX 5060 Ti、ドライバ 621.14、Python 3.13.9）**: ピン変更なし、ネイティブコード変更なし、VALI の再ビルドなし（`fc39271`）。既存の venv はそのまま使える（版数表示を更新するなら `uv pip install --no-deps -e .`）。upstream がエンジンのファイル名に GPU のアーキテクチャを入れたので（RTX 50 系は `.sm120.win.engine`、TensorRT-RTX フレーバーは `.sm120.rtx.win.engine`）、既存のエンジンは最初に使うときに改名される。再コンパイルは起きず、ログに `Renamed TensorRT engine <旧名> to <新名>` が出る。使っていないモデルのエンジンは、使うまで旧名のまま残る。TensorRT-RTX の `.jitcache` は改名されず、新しい名前で作り直される（旧名のファイルは消してよい）。upstream が BasicVSR++ の重みを `weights_only=True` で読むようになったので、学習器が保存したチェックポイント（元の Lada のリリースなど）では `holds more than tensors ... loading it without the weights-only check` の警告が出る。これは本フォークのフォールバックで、正常である。Windows の検証: 全テストは GUI のテストも含めて固まらずに完走し、modi は 41 failed / 4855 passed / 47 errors、素の upstream `d59f7e96` は 13 / 4016 / 47。modi だけの失敗 31 件の内訳と修正は [changes_vs_upstream.md](changes_vs_upstream.md) 付録 B（修正後に残るのは、表示だけの既知の差 1 件）。本機は cp932 なので `PYTHONUTF8=1` を付けて流した（無いと、サブプロセスの出力を読む GPU テスト 3 件が落ちる）。CLI 37 ケースが期待どおり: v0.12.3 ベースの行列で、`jasna-framegen` の代わりに `jasna-postprocess` のフレーム生成（RTX、RIFE）と拡大（`rtx-super-res`、`swiftvr`）。LTX の中断と再開も完走。LTX trial（1080p、10 秒、13 window）の LTX 部分は 110 秒。[kukkiri の LTX 重み](ltx_kukkiri.md)の変換と実行（CLI 3 通りと GUI）も完走。GUI は起動、Upscale タブの 2 区分、フレーム生成の行と 2x（RTX）の処理（600 フレーム）、Model タブの Expert 表示の FP8 の行、区間エディターの A/B 比較、kukkiri の重みでの LTX をユーザーの実操作込みで確認。TensorRT-RTX フレーバーの venv でも base が完走。自前学習の LTX モデル、`span` / `realplksr` / `dlss5`、frozen build はこのベースでは未検証。Linux の検証の内容は [changes_vs_upstream.md](changes_vs_upstream.md) 付録 B。
+- **v0.12.4 ベース（2026-11-27 検証: Windows 11、RTX 5060 Ti 16 GB、ドライバ 621.14、Python 3.13.9）**: ピン変更なし、ネイティブコード変更なし、VALI の再ビルドなし（`fc39271`）。既存の venv はそのまま使える（版数表示を更新するなら `uv pip install --no-deps -e .`）。upstream がエンジンのファイル名に GPU のアーキテクチャを入れたので（RTX 50 系は `.sm120.win.engine`、TensorRT-RTX フレーバーは `.sm120.rtx.win.engine`）、既存のエンジンは最初に使うときに改名される。再コンパイルは起きず、ログに `Renamed TensorRT engine <旧名> to <新名>` が出る。使っていないモデルのエンジンは、使うまで旧名のまま残る。TensorRT-RTX の `.jitcache` は改名されず、新しい名前で作り直される（旧名のファイルは消してよい）。upstream が BasicVSR++ の重みを `weights_only=True` で読むようになったので、学習器が保存したチェックポイント（元の Lada のリリースなど）では `holds more than tensors ... loading it without the weights-only check` の警告が出る。これは本フォークのフォールバックで、正常である。Windows の検証: 全テストは GUI のテストも含めて固まらずに完走し、modi は 41 failed / 4855 passed / 47 errors、素の upstream `d59f7e96` は 13 / 4016 / 47。modi だけの失敗 31 件の内訳と修正は [changes_vs_upstream.md](changes_vs_upstream.md) 付録 B（修正後に残るのは、表示だけの既知の差 1 件）。本機は cp932 なので `PYTHONUTF8=1` を付けて流した（無いと、サブプロセスの出力を読む GPU テスト 3 件が落ちる）。CLI 37 ケースが期待どおり: v0.12.3 ベースの行列で、`jasna-framegen` の代わりに `jasna-postprocess` のフレーム生成（RTX、RIFE）と拡大（`rtx-super-res`、`swiftvr`）。LTX の中断と再開も完走。LTX trial（1080p、10 秒、13 window）の LTX 部分は 110 秒。[kukkiri の LTX 重み](ltx_kukkiri.md)の変換と実行（CLI 3 通りと GUI）も完走。GUI は起動、Upscale タブの 2 区分、フレーム生成の行と 2x（RTX）の処理（600 フレーム）、Model タブの Expert 表示の FP8 の行、区間エディターの A/B 比較、kukkiri の重みでの LTX をユーザーの実操作込みで確認。TensorRT-RTX フレーバーの venv でも base が完走。自前学習の LTX モデル、`span` / `realplksr` / `dlss5`、frozen build はこのベースでは未検証。Linux の検証の内容は [changes_vs_upstream.md](changes_vs_upstream.md) 付録 B。
 - **v0.12.3 ベース（2026-11-15〜16 検証: Windows 11、RTX 5080、ドライバ 621.24、Python 3.13.9）**: ピン変更なし、ネイティブコード変更なし、エンジンの再コンパイルなし、VALI の再ビルドなし（`fc39271`）。既存の venv はそのまま使える（版数表示を更新するなら `uv pip install --no-deps -e .`）。この機械では v0.12.1 ベースの venv から直接上げ、`uv pip install -e .[dev,nvidia]` で `pystray` 0.19.5 が入った。upstream の動画全体アップスケール（`--upscale`）のうち `span` と `realplksr` は重み（`span-nomosuni-2x.safetensors`、`realplksr-nomoswebphoto-4x.safetensors`。出所は `assets/THIRD_PARTY_MODELS.md`）を `model_weights/` に置く必要がある。`rtx-super-res` は重み不要。Windows の検証: 既存の `.win` エンジンは再コンパイルなしで使われた。全テストは GUI のテストも含めて固まらずに完走し、modi は 8 failed / 4545 passed / 46 errors、素の upstream `f652800a` は 8 / 3831 / 46 で、失敗集合 54 件は完全一致（`pytest-timeout` は `.[dev,nvidia]` に含まれないので、`--timeout` を使うなら別途入れる）。CLI 32 ケースが期待どおり: v0.12.2 ベースの行列（base / FP8 / torchcodec / rtx-super-res / SwiftVR distill と offline / SeedVR2 / RTX のフレーム生成 2x と 4x / RIFE / torchcodec エンコードの 2x / LUT 付き `--segments` / GOP 途中カットの VALI と PyAV（各 122 フレーム）/ `--ltx-crop-vsr` の両バックエンド（音声 1391 パケットが全部残る）/ `--ltx-trial` 各種 / `jasna-framegen`）に加えて、`--upscale rtx-super-res --upscale-height 1440`（1080p を 2560x1440 へ）の単体、二次復元 `rtx-super-res` 併用、RTX と RIFE のフレーム生成併用（600 フレーム）、torchcodec、LTX、および併用拒否 4 件（offline `swiftvr` / `seedvr2` / `swiftvr-inline` / `--ltx-crop-vsr`。出力を作らずに止まる）。RIFE は fp16 の推論に失敗して fp32 に落ちる警告を出すが、出力は正しい。LTX の中断（Ctrl-C）と再開、平文 safetensors の自前 LTX モデルの素の実行、`rtx-super-res` 付き、全体アップスケール付き（2560x1440）も完走。GUI は起動、Upscale タブの 2 区分、全体アップスケール（RTX Super Res、2160p。出力 3840x2160、300 フレーム）、それにフレーム生成 2x（RTX）を足した処理（3840x2160、600 フレーム、60 fps）、キューの復元、Simple / Advanced / Expert の modi の行、A/B 比較をユーザーの実操作込みで確認。`span` / `realplksr` / `dlss5` と frozen build はこのベースでは未検証。Linux の検証の内容は [changes_vs_upstream.md](changes_vs_upstream.md) 付録 B。
-- **v0.12.2 ベース（2026-11-07 Linux 検証。Windows は未検証）**: 実行時依存が 2 つ増えた（Linux は `jeepney`、Windows は `pystray`。トレイアイコン用）。既存 venv には `uv pip install -e .[dev,nvidia]` で入る。他のピン変更なし、ネイティブコード変更なし、エンジンの再コンパイルなし、VALI の再ビルドなし（`fc39271`）。任意の torchcodec extra は 0.17.0+cu130 を試した（`uv pip install --no-deps --index-url https://download.pytorch.org/whl/cu130 torchcodec==0.17.0`。0.14 以降は torch 2.11 以上で動く）。modi の torchcodec フラグは `--video-decode-backend` / `--video-encode-backend` に、フレーム生成は `--frame-generation` と `--frame-generation-backend` になった（[frame_generation.md](frame_generation.md)）。
+- **v0.12.2 ベース（2026-11-07 Linux 検証。Windows は未検証で、その項目は v0.12.3 ベースの Windows 検証に含まれる）**: 実行時依存が 2 つ増えた（Linux は `jeepney`、Windows は `pystray`。トレイアイコン用）。既存 venv には `uv pip install -e .[dev,nvidia]` で入る。他のピン変更なし、ネイティブコード変更なし、エンジンの再コンパイルなし、VALI の再ビルドなし（`fc39271`）。任意の torchcodec extra は 0.17.0+cu130 を試した（`uv pip install --no-deps --index-url https://download.pytorch.org/whl/cu130 torchcodec==0.17.0`。0.14 以降は torch 2.11 以上で動く）。modi の torchcodec フラグは `--video-decode-backend` / `--video-encode-backend` に、フレーム生成は `--frame-generation` と `--frame-generation-backend` になった（[frame_generation.md](frame_generation.md)）。
 - **v0.12.1 ベース（2026-11-03 検証: Windows 11、RTX 5080、ドライバ 617.42、Python 3.13.9、CUDA 13.2）**: venv の変更は `safetensors>=0.6`（既存の venv は 0.8.0rc0 で満たしていた）と VALI フォーク wheel の `fc39271` への入れ替え（`--reinstall --no-deps`）だけで、この機械では v0.11.2 ベースの venv から直接上げた。既存の `.win` エンジンは再コンパイルなしで使われた。全テストの失敗集合は素の upstream `1242b947` と完全一致（63 件。protection、Linux 前提のテスト、表示に依存する Tk のテスト、`cl` が PATH に無いための native LTX block のビルド）。CLI 12 ケース（base / rtx-super-res / swiftvr-distill / RTX のフレーム生成 / LUT 付き `--segments`（コピー区間にも LUT が乗る）/ GOP 途中カットの VALI と PyAV（各 122 フレーム）/ `--ltx-crop-vsr rtx-super-res` / `--ltx-trial` / `rtx-super-res` 付きの `--ltx-trial`（`deblur=low`、`512x512 -> 1024x1024`、profile 鍵 `decode free VRAM+rtx`）/ `--rtx-scale 4` の拒否 / `jasna-framegen`）が期待どおり。LTX の中断（denoise 中の Ctrl-C）と再開、平文 safetensors の自前 LTX モデル（8-step スロット）の素の実行と `rtx-super-res` 付きの実行も完走し、LTX 本体の所要は Linux と同等。GUI は起動、LTX ジョブの二次復元 RTX Super Res（deblur none が low に写る）、modi の設定ウィジェット、A/B 比較とプレイヤーのモデル選択をユーザーの実操作込みで確認。GUI は INFO のログをログパネルにだけ出す。
-- **v0.11.3 ベース（2026-10-22 検証: Windows 11、RTX 5060 Ti、ドライバ 617.42、Python 3.13.9、CUDA 13.2）**: ピンの変更も native コードの変更も無く、v0.11.2 ベースの venv（本機では v0.11.1 検証時に作ったもの）と既存の `.win` エンジンを再コンパイルなしでそのまま使えた。全テストの失敗集合は素の upstream `cf8a968c` と完全一致（125 件。Linux と同数）。v0.11.3 の新テスト（PyAV ログフック撤去後のマルチスレッド SW デコーダの早期停止、VC-1 の VALI 回避、非 UTF-8 タグ、rtx backend の辺別 chain、GUI の処理中クローズ確認）はすべて合格。CLI 15 ケース（base / `--fp8-recon` / torchcodec / `--fmp4` / rtx-super-res / swiftvr-distill / frame-gen の rife と rtx / `--segments` / `--ltx-crop-vsr` の swiftvr-distill と rtx-super-res / `--ltx-trial` / 拒否 2 件）が期待どおりの枚数と window 数で完走し、非 UTF-8 タグの素材も完走。GUI は起動、キュー処理、停止前の確認ダイアログ、処理中の閉じる確認（最小化で処理継続。Windows は日本語のスクリプトフォント）をユーザーの実操作込みで確認。Linux の検証は Linux ガイドの付録 B を参照。
+- **v0.11.3 ベース（2026-10-22 検証: Windows 11、RTX 5060 Ti 16 GB、ドライバ 617.42、Python 3.13.9、CUDA 13.2）**: ピンの変更も native コードの変更も無く、v0.11.2 ベースの venv（本機では v0.11.1 検証時に作ったもの）と既存の `.win` エンジンを再コンパイルなしでそのまま使えた。全テストの失敗集合は素の upstream `cf8a968c` と完全一致（125 件。Linux と同数）。v0.11.3 の新テスト（PyAV ログフック撤去後のマルチスレッド SW デコーダの早期停止、VC-1 の VALI 回避、非 UTF-8 タグ、rtx backend の辺別 chain、GUI の処理中クローズ確認）はすべて合格。CLI 15 ケース（base / `--fp8-recon` / torchcodec / `--fmp4` / rtx-super-res / swiftvr-distill / frame-gen の rife と rtx / `--segments` / `--ltx-crop-vsr` の swiftvr-distill と rtx-super-res / `--ltx-trial` / 拒否 2 件）が期待どおりの枚数と window 数で完走し、非 UTF-8 タグの素材も完走。GUI は起動、キュー処理、停止前の確認ダイアログ、処理中の閉じる確認（最小化で処理継続。Windows は日本語のスクリプトフォント）をユーザーの実操作込みで確認。Linux の検証は Linux ガイドの付録 B を参照。
 - **v0.11.2 ベース（2026-10-18 検証: Windows 11、RTX 5080、ドライバ 617.42、Python 3.13.9、CUDA 13.2）**: ピンの変更は `comfy-kitchen` 0.2.36 → 0.2.38 だけ（Windows でも PyPI の abi3 wheel で入り、CUDA バックエンドが有効）。upstream は LTX の less-overlap モードと HDD インストール警告を追加。警告の Windows 側は `IOCTL_STORAGE_QUERY_PROPERTY` でボリュームの seek penalty を問い合わせる。v0.10.0 期の venv を 5 節の手順で一度に更新し（VALI フォーク `0e5c01e` の wheel をこの機械で再ビルド、mmengine を素に戻して同梱 diff を当て直し）、既存の `.win` エンジンはそのまま使われた。全テストの失敗集合は素の upstream `b623466f` と完全一致。CLI 実走 15 本（二次復元、SeedVR2、フレーム生成、`--segments`、torchcodec、`--fmp4`、`--ltx-trial` の hop 104 と 88、LTX と frame-gen の併用拒否）と `--ltx-crop-vsr` 2 本（hop 104 で 9 window、hop 88 で 11 window、枚数と時刻はソースと一致）、GUI（起動、プリセットの移行、less-overlap 設定の保存、キュー処理）が合格。HDD 警告は SSD 上で出ず、seek penalty を返す HDD 上のインストールでは出る。ただし問い合わせ自体に失敗する HDD（この機械では SATA の WD20EFRX が `ERROR_GEN_FAILURE` を返し、Windows も MediaType を Unspecified と表示）では、判定不能として警告は出ない。本ベースの Linux 検証は [building_linux.md](building_linux.md) を参照。
 - **v0.11.1 ベース（2026-10-16 検証: Windows 11、RTX 5060 Ti、ドライバ 617.42、Python 3.13.9、CUDA 13.2）**: upstream が torch 2.12.1 / torchvision 0.27.1 を固定し、`comfy-kitchen==0.2.36` と `ultralytics>=8.4.96`（YOLO export に onnxruntime も onnxslim も要らなくなり、5.5 節は注記だけになった）を追加、`av==18.1.0` を厳密固定、デコードバックエンドの選択を `JASNA_DECODE_BACKEND` だけにした（in-code の `DECODE_BACKEND` トグルは廃止）。Linux ではこのベースを検証済み（[building_linux.md](building_linux.md)）で、VALI フォーク wheel も Kruk2 氏の `0e5c01e`（4.8.8 + ASF/VC-1 タイムスタンプ修正 + decoder-open の GIL 解放）で再ビルド済み。Windows では、v0.10.0 期の venv を 5 節のコマンド（`[dev,nvidia,torchcodec]` と `--find-links`）で更新し、`0e5c01e` の wheel を `--force-reinstall --no-deps` で入れ直した。変わったのは torch / torchvision、`comfy-kitchen` と `nvidia-ml-py` の追加、`nvidia-vfx` 0.2.0.0、ultralytics 8.4.178 で、TensorRT の版は変わらず既存の `.win` エンジンがそのまま使われた。全テストの失敗集合は素の upstream と同じ（modi だけの失敗はテスト側の不備 2 件で、修正済み）。modi 機能の CLI 実走 15 系統（二次復元、SeedVR2、フレーム生成、`--segments`、`--ltx-trial`、LTX と frame-gen の併用拒否）と `--ltx-crop-vsr` 4 本、GUI（起動、v0.10.0 期プリセットの移行、キュー処理、プレーヤーほかの目視）が合格。`--ltx-trial` の native block は `cl` が PATH に無いとビルドされず torch.compile で走る（Developer PowerShell など vcvars64 を通したセッションから起動すると native を試みる）。同日、Windows では VALI フォークを必須と位置づけ、5 節を「ビルド用パッケージ（setuptools<81 を含む）→ VALI wheel のビルド → `--find-links` 付きの jasna インストール → mmengine パッチ」の順に組み替えた。mmengine パッチは、upstream が `7c64105` で `weights_only=True` に変えた版だとソース実行で full 版の `v1.2.pth` が読めないことを確認し、フォーク側で `False` のまま同梱することにした。4 ファイル分の説明を足し、適用ツールを Python 製 `patch`（`model/__init__.py` の hunk を黙って飛ばす）から Git for Windows の GNU patch に替えた。
 - **nvidia-vfx 0.2.0.0 固定（2026-10-03。Windows 検証済み: RTX 5080、ドライバ 616.92）**: `--frame-generation-backend rtx` の `VideoFrameGeneration` effect のため、ブランチが `nvidia-vfx==0.2.0.0` を固定（upstream は無 pin）。0.2.0.0 は TensorRT を同梱せず（Linux で問題だった `libnvinfer` の衝突が消滅）、自前の `cudart64_12.dll` を持つ。それ以前の venv には 0.1.0.1 が入っている: `uv pip install nvidia-vfx==0.2.0.0`。

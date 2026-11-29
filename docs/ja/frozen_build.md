@@ -119,7 +119,7 @@ dist_nuitka\jasna\
 
 ```powershell
 cd dist_nuitka\jasna
-.\jasna.exe --version                 # -> 0.12.3+modi（スクリプトがインストール済みパッケージの版と照合する）
+.\jasna.exe --version                 # -> 0.12.4+modi（スクリプトがインストール済みパッケージの版と照合する）
 .\jasna.exe --input assets\test_clip1_1080p.mp4 --output %TEMP%\out.mkv
 .\jasna-postprocess.exe --input %TEMP%\out.mkv --output %TEMP%\out2x.mkv --frame-generation 2x   # --bundle-rife の重みが必要
 ```

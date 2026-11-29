@@ -79,7 +79,7 @@ dist_nuitka\jasna\
 
 ```powershell
 cd dist_nuitka\jasna
-.\jasna.exe --version                 # -> 0.12.3+modi (the script asserts the version of the installed package)
+.\jasna.exe --version                 # -> 0.12.4+modi (the script asserts the version of the installed package)
 .\jasna.exe --input assets\test_clip1_1080p.mp4 --output %TEMP%\out.mkv
 .\jasna-postprocess.exe --input %TEMP%\out.mkv --output %TEMP%\out2x.mkv --frame-generation 2x   # needs --bundle-rife weights
 ```

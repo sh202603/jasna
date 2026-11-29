@@ -2,13 +2,13 @@
 
 How to set up Jasna on Linux and run it **from source**.
 
-> **Branch and base.** This guide covers `0.12.4+modi` (upstream `d59f7e96` = the v0.12.4 tag). The GPU stack follows upstream's pins in `pyproject.toml` (torch 2.12.1+cu130 / torchvision 0.27.1+cu130 / torch-tensorrt 2.12.0 / tensorrt 10.16.1.11 / comfy-kitchen 0.2.38 / ultralytics 8.4.96+); this branch adds the `nvidia-vfx==0.2.0.0` pin (upstream leaves it unpinned), `nvidia-cudnn-frontend` as a regular dependency for FP8 restoration, the `torchcodec` extra, and the optional `nvidia-rtx` extra (torch 2.12.0 / torchvision 0.27.0 / torch-tensorrt-rtx 2.12.1). What the branch adds on top of upstream, and why, is in [changes_vs_upstream.md](changes_vs_upstream.md).
+> **Branch and base.** This guide covers `0.12.4+modi` (upstream `d59f7e96` = the v0.12.4 tag). The GPU stack follows upstream's pins (the versions are in [Section 5.3](#53-install-jasna-itself)). The dependencies this branch adds, and everything else it changes on top of upstream and why, are in [changes_vs_upstream.md](changes_vs_upstream.md) (dependencies: [Section 8](changes_vs_upstream.md#8-build-dependencies-and-packaging)).
 >
-> **Verified** on Ubuntu 26.04 LTS with an RTX 5080 on 2026-10-16; what was run, and the earlier bases, are in [Appendix B](#appendix-b-history-of-this-setup). Other distributions work too, but package names and the ffmpeg install steps differ.
+> **Verified** on Ubuntu 26.04 LTS with an RTX 5080 on 2026-11-27 (the `0.12.4+modi` base); what was run, and the earlier bases, are in [Appendix B](#appendix-b-history-of-this-setup). Other distributions work too, but package names and the ffmpeg install steps differ.
 >
 > **VALI is required.** You build Kruk2's VALI fork (`python_vali` 4.8.8) yourself and install it (Section 5.2). The `[nvidia]` extra pins `python_vali==4.8.8`, which is not published on PyPI (the newest release there is 4.8.7, as of 2026-10-16), and jasna's VALI decoder uses an API only the fork has. This makes the CUDA Toolkit and the FFmpeg dev packages prerequisites.
 >
-> **Run from source.** There is no frozen Linux binary of this fork (the experimental Nuitka script is Windows-only, [frozen_build.md](frozen_build.md)). LTX and the supporter models work only in upstream's official release.
+> **Run from source.** There is no frozen Linux binary of this fork (the experimental Nuitka script is Windows-only, [frozen_build.md](frozen_build.md)). The released LTX weights (they are encrypted) and the supporter models (UNet 4x, SD 1.5) work only in upstream's official release. Plaintext safetensors LTX weights (the [kukkiri weights](ltx_kukkiri.md), a [model you train yourself](ltx_lora_training.md)) do run in this fork.
 
 ---
 
@@ -182,7 +182,7 @@ This installs `torchcodec>=0.15.0`. It is not needed for a normal setup; the def
 
 **Note: the FP8 restoration backend needs no extra install steps.** Its dependency `nvidia-cudnn-frontend` is a regular dependency in `pyproject.toml` and comes in with the command above. The cuDNN runtime (9.17+) ships inside the torch cu130 wheels. The feature itself is a runtime opt-in (`--fp8-recon`, needs an FP8-capable GPU, sm89+) and falls back to the TensorRT engines where unavailable. Details: [fp8_recon.md](fp8_recon.md).
 
-**Optional: the TensorRT-RTX flavor.** Installing the `nvidia-rtx` extra *instead of* `nvidia` switches the whole TensorRT stack to TensorRT-RTX (JIT compilation, engine builds finish in seconds instead of minutes). The two extras are mutually exclusive in one venv — `torch-tensorrt` and `torch-tensorrt-rtx` both ship the `torch_tensorrt` package — so use a dedicated venv. The `nvidia-rtx` extra pins `python_vali==4.8.8` too, so it needs the same `--find-links`; it pins torch 2.12.0 / torchvision 0.27.0, unlike the `nvidia` extra's 2.12.1 / 0.27.1:
+**Optional: the TensorRT-RTX flavor.** Installing the `nvidia-rtx` extra *instead of* `nvidia` switches the whole TensorRT stack to TensorRT-RTX (JIT compilation, engine builds finish in seconds instead of minutes). The two extras are mutually exclusive in one venv — `torch-tensorrt` and `torch-tensorrt-rtx` both ship the `torch_tensorrt` package — so use a dedicated venv. The `nvidia-rtx` extra pins `python_vali==4.8.8` too, so it needs the same `--find-links`; it pins torch 2.12.0 / torchvision 0.27.0, unlike the `nvidia` extra's 2.12.1 / 0.27.1, and torch-tensorrt-rtx 2.12.1:
 
 ```bash
 uv pip install -e .[dev,nvidia-rtx] \
@@ -218,7 +218,7 @@ grep -n "is_available" .venv/lib/python3.13/site-packages/mmengine/model/__init_
 
 ### 5.5 YOLO detection models need no extra packages
 
-A YOLO-backend detection model (`lada-yolo-*`, `zelefans-vr-yolo-v2`) is exported to ONNX by ultralytics before its TensorRT engine is built. `onnx` is a regular dependency and the export runs with `simplify=False`, so neither `onnxslim` nor `onnxruntime` is needed. RF-DETR models ship a pre-built `.onnx` that TensorRT parses directly.
+A YOLO-backend detection model (`lada-yolo-*`, `zelefans-vr-yolo-v2`) is exported to ONNX by ultralytics (a regular dependency, 8.4.96 or newer) before its TensorRT engine is built. `onnx` is a regular dependency and the export runs with `simplify=False`, so neither `onnxslim` nor `onnxruntime` is needed. RF-DETR models ship a pre-built `.onnx` that TensorRT parses directly.
 
 ---
 
@@ -289,7 +289,7 @@ python -m jasna              # launch the GUI (no arguments)
 
 `model_weights/` resolves automatically (Appendix A.1) and `ffmpeg`/`ffprobe` (v8) are taken from `PATH`. The install path must be ASCII-only (enforced at startup).
 
-> **The first processing run is slow.** On first use the GPU-specific TensorRT engines are compiled (15–60 min). They are cached next to the weights inside `model_weights/` (e.g. `<model>_sub_engines/`) and reused afterwards. Engine caches from the v0.9.1 base onwards stay valid (the engine code changed through v0.11.1, but TensorRT is still 10.16.1.11 and the engine file names are the same); `--max-clip-size` no longer triggers a recompile.
+> **The first processing run is slow.** On first use the GPU-specific TensorRT engines are compiled (15–60 min). They are cached next to the weights inside `model_weights/` (e.g. `<model>_sub_engines/`) and reused afterwards. Engine caches from the v0.9.1 base onwards stay valid (TensorRT is still 10.16.1.11). Since the v0.12.4 base an engine file name carries the GPU architecture (`.sm120.linux.engine` on the RTX 50 series): an engine with an older name is renamed the first time it is used, and on a PC with one GPU nothing recompiles (with more GPUs it is not renamed and compiles again; [Appendix B](#appendix-b-history-of-this-setup)). `--max-clip-size` no longer triggers a recompile.
 
 ---
 

@@ -2,13 +2,13 @@
 
 Linux で Jasna のセットアップを行い、**ソースから実行**する手順です。
 
-> **ブランチとベース。** 本ガイドは `0.12.4+modi`（upstream `d59f7e96` = v0.12.4 タグ）の手順です。GPU スタックは `pyproject.toml` の upstream のピンに追従しています（torch 2.12.1+cu130 / torchvision 0.27.1+cu130 / torch-tensorrt 2.12.0 / tensorrt 10.16.1.11 / comfy-kitchen 0.2.38 / ultralytics 8.4.96 以上）。本ブランチが足しているのは、`nvidia-vfx==0.2.0.0` の固定（upstream は無固定）、FP8 復元用の通常依存 `nvidia-cudnn-frontend`、`torchcodec` extra、任意の `nvidia-rtx` extra（torch 2.12.0 / torchvision 0.27.0 / torch-tensorrt-rtx 2.12.1）です。ブランチが upstream に加えている変更とその理由は [changes_vs_upstream.md](changes_vs_upstream.md) にあります。
+> **ブランチとベース。** 本ガイドは `0.12.4+modi`（upstream `d59f7e96` = v0.12.4 タグ）の手順です。GPU スタックのピンは upstream に追従しています（版は [5.3 節](#53-jasna-本体のインストール)）。ブランチが足している依存と、upstream に加えている変更とその理由は [changes_vs_upstream.md](changes_vs_upstream.md) にあります（依存は [8 節](changes_vs_upstream.md#8-ビルド依存パッケージング)）。
 >
-> **検証済み**: Ubuntu 26.04 LTS + RTX 5080、2026-10-16。実施内容と過去ベースは[付録 B](#付録-b-本セットアップの履歴)。他のディストリでも動作しますが、パッケージ名や ffmpeg の導入手順は異なります。
+> **検証済み**: Ubuntu 26.04 LTS + RTX 5080、2026-11-27（`0.12.4+modi` ベース）。実施内容と過去ベースは[付録 B](#付録-b-本セットアップの履歴)。他のディストリでも動作しますが、パッケージ名や ffmpeg の導入手順は異なります。
 >
 > **VALI は必須。** Kruk2 氏の VALI フォーク（`python_vali` 4.8.8）を自前でビルドして入れます（5.2 節）。`[nvidia]` extra は `python_vali==4.8.8` を固定していますが、4.8.8 は PyPI に公開されていません（PyPI の最新は 4.8.7。2026-10-16 時点）。また jasna の VALI デコーダはフォークにしかない API を使います。そのため CUDA Toolkit と FFmpeg の dev パッケージが前提になります。
 >
-> **ソースから実行します。** このフォークに Linux 向け frozen バイナリはありません（実験的な Nuitka スクリプトは Windows 専用。[frozen_build.md](frozen_build.md)）。LTX と支援者モデルは upstream の公式リリースでしか動きません。
+> **ソースから実行します。** このフォークに Linux 向け frozen バイナリはありません（実験的な Nuitka スクリプトは Windows 専用。[frozen_build.md](frozen_build.md)）。リリース版の LTX 重み（暗号化されている）と支援者モデル（UNet 4x、SD 1.5）は upstream の公式リリースでしか動きません。平文の safetensors の LTX 重み（[kukkiri の重み](ltx_kukkiri.md)、[自前で学習したモデル](ltx_lora_training.md)）はこのフォークで動きます。
 
 ---
 
@@ -183,7 +183,7 @@ uv pip install -e .[dev,nvidia,torchcodec] \
 **補足: FP8 復元バックエンドに追加のインストール手順は不要です。** 依存 `nvidia-cudnn-frontend` は `pyproject.toml` の通常依存で、上記コマンドで一緒に入ります。cuDNN ランタイム（9.17 以上）は torch cu130 wheel に同梱済みです。機能自体は実行時 opt-in（`--fp8-recon`、FP8 対応 GPU sm89 以上が必要）で、使えない環境では TensorRT エンジンにフォールバックします。詳細は [fp8_recon.md](fp8_recon.md)。
 
 **任意: TensorRT-RTX フレーバー。** `nvidia` の代わりに `nvidia-rtx` extra を入れると、TensorRT スタック全体が TensorRT-RTX（JIT コンパイル）に切り替わり、エンジンビルドが分単位から秒単位になります。
-`torch-tensorrt` と `torch-tensorrt-rtx` は同じ `torch_tensorrt` パッケージを提供するため、両 extra は 1 つの venv に共存できません。専用 venv を使ってください。`nvidia-rtx` extra も `python_vali==4.8.8` を固定しているため、同じ `--find-links` が要ります。torch は 2.12.0 / torchvision 0.27.0 で、`nvidia` extra（2.12.1 / 0.27.1）と版が違います。
+`torch-tensorrt` と `torch-tensorrt-rtx` は同じ `torch_tensorrt` パッケージを提供するため、両 extra は 1 つの venv に共存できません。専用 venv を使ってください。`nvidia-rtx` extra も `python_vali==4.8.8` を固定しているため、同じ `--find-links` が要ります。torch は 2.12.0 / torchvision 0.27.0 で、`nvidia` extra（2.12.1 / 0.27.1）と版が違います（torch-tensorrt-rtx は 2.12.1）。
 
 ```bash
 uv pip install -e .[dev,nvidia-rtx] \
@@ -222,7 +222,7 @@ grep -n "is_available" .venv/lib/python3.13/site-packages/mmengine/model/__init_
 
 ### 5.5 YOLO 検出モデルに追加パッケージは不要
 
-YOLO 系検出モデル（`lada-yolo-*`、`zelefans-vr-yolo-v2`）は、TensorRT エンジンをビルドする前に ultralytics が ONNX へエクスポートします。`onnx` は通常依存として入っており、エクスポートは `simplify=False` で走るため `onnxslim` も `onnxruntime` も要りません。RF-DETR モデルは事前ビルド済みの `.onnx` を TensorRT が直接パースします。
+YOLO 系検出モデル（`lada-yolo-*`、`zelefans-vr-yolo-v2`）は、TensorRT エンジンをビルドする前に ultralytics（通常依存。8.4.96 以上）が ONNX へエクスポートします。`onnx` は通常依存として入っており、エクスポートは `simplify=False` で走るため `onnxslim` も `onnxruntime` も要りません。RF-DETR モデルは事前ビルド済みの `.onnx` を TensorRT が直接パースします。
 
 ---
 
@@ -293,7 +293,7 @@ python -m jasna              # GUI を起動（引数なし）
 
 `model_weights/` は自動解決され（付録 A.1）、`ffmpeg`/`ffprobe`（v8）はシステムの `PATH` から使われます。インストールパスは ASCII のみ（起動時に強制）。
 
-> **最初の処理実行は遅い。** 初回使用時に GPU 向け TensorRT エンジンがコンパイルされます（15〜60 分）。`model_weights/` 内のウェイト隣（`<モデル名>_sub_engines/` 等）にキャッシュされ、以降は再利用されます。v0.9.1 ベース以降のエンジンキャッシュはそのまま有効です（v0.11.1 までエンジン周りのコードは変わりましたが、TensorRT は 10.16.1.11 のままでエンジンのファイル名も同じです）。`--max-clip-size` の変更で再コンパイルされることもなくなりました。
+> **最初の処理実行は遅い。** 初回使用時に GPU 向け TensorRT エンジンがコンパイルされます（15〜60 分）。`model_weights/` 内のウェイト隣（`<モデル名>_sub_engines/` 等）にキャッシュされ、以降は再利用されます。v0.9.1 ベース以降のエンジンキャッシュはそのまま有効です（TensorRT は 10.16.1.11 のまま）。v0.12.4 ベースからエンジンのファイル名に GPU のアーキテクチャが入りました（RTX 50 系なら `.sm120.linux.engine`）。それより前の名前のエンジンは最初に使うときに改名され、GPU が 1 枚の PC では再コンパイルは起きません（GPU が複数ある PC では改名されず、コンパイルし直しになります。[付録 B](#付録-b-本セットアップの履歴)）。`--max-clip-size` の変更で再コンパイルされることもなくなりました。
 
 ---
 
