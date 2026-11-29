@@ -330,6 +330,25 @@ LTX では、worker は compose パスで LTX window の VAE デコードと同�
 - 上の 2 つの対策を入れる前は、`relayvsr` の 1080p だけが完走し、他の 3 ケースは OOM で失敗した。
 - この機材では、768 px の window（`--ltx-large-canvas`）と画質は測っていない。1080p 入力と 768 px の window の Windows での実測は「[Windows の実測](#windows-の実測)」にある。
 
+#### 長尺の実績
+
+Linux（RTX 5080）で、640×480（29.97 fps）の 233,520 フレーム（2 時間 9 分 52 秒）を、kukkiri の重みの LTX と `--upscale relayvsr --upscale-height 720` で 1 回に処理した（2026-11-28）。
+LTX の window は 512 px が 2,053 個で、native blocks はビルドせず `torch.compile` の経路で動かした。
+段の名前は LTX の進捗表示のものである。
+
+| 段 | 時間 | 速度 |
+|---|---|---|
+| scan | 476.8 秒 | 490.0 フレーム/秒 |
+| encode | 912.9 秒 | 256.0 フレーム/秒 |
+| denoise | 3,560.1 秒 | 0.86 秒/window-step |
+| compose（RelayVSR を含む） | 8,242.9 秒 | 28.3 フレーム/秒 |
+| 合計 | 13,192.7 秒（3 時間 39 分 53 秒） | 動画の長さの 1.69 倍 |
+
+- 出力は 960×720 の 233,520 フレームで、入力と同数だった。
+- worker は 1 回の起動で最後まで動き、K/V キャッシュはホストメモリに置かれた。
+- GPU 全体のピークは jasna のログで 14,253 MiB（13.9 GiB）だった。同じ 1280×960 を生成する短い計測（上の表の 1080p 出力、14.0 GiB）と同じ水準で、長さに応じて増えてはいない。
+- RelayVSR が動く compose が、全体の 62% を占めた。
+
 ## 挙動と制約
 
 - `--upscale swiftvr` と `--upscale relayvsr` は `--frame-generation` と併用できない（起動時エラー）。4K の生成器と worker の同居を測っていないためで、必要なら 2 回に分けて実行する。

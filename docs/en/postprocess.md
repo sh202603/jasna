@@ -419,6 +419,28 @@ Same machine and clip, LTX with kukkiri's weights as the primary (22 windows at 
 - Not measured on this machine: 768 px windows (`--ltx-large-canvas`), picture quality. 1080p input
   and 768 px windows were measured on Windows, see [Measured on Windows](#measured-on-windows).
 
+#### A long video
+
+On Linux (RTX 5080), a 640x480 video at 29.97 fps with 233,520 frames (2 h 9 min 52 s) went through
+LTX with kukkiri's weights and `--upscale relayvsr --upscale-height 720` in one run (2026-11-28).
+LTX made 2,053 windows at 512 px, and ran on the `torch.compile` path, without the native blocks.
+The stages are named as LTX's progress display names them.
+
+| Stage | Time | Rate |
+|---|---|---|
+| scan | 476.8 s | 490.0 frames/s |
+| encode | 912.9 s | 256.0 frames/s |
+| denoise | 3,560.1 s | 0.86 s/window-step |
+| compose (with RelayVSR) | 8,242.9 s | 28.3 frames/s |
+| total | 13,192.7 s (3 h 39 min 53 s) | 1.69x the video's length |
+
+- The output is 960x720 with 233,520 frames, as many as the input.
+- One worker ran from the first frame to the last, with the K/V cache in host memory.
+- The whole-card peak in jasna's log was 14,253 MiB (13.9 GiB). That is level with the short run
+  that generates the same 1280x960 (the 1080p row above, 14.0 GiB): the peak did not grow with the
+  length.
+- The compose pass, where RelayVSR runs, took 62% of the time.
+
 ## Behavior and limits
 
 - `--upscale swiftvr` and `--upscale relayvsr` cannot be combined with `--frame-generation`
