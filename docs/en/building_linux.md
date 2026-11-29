@@ -273,6 +273,18 @@ SwiftVR (`--secondary-restoration swiftvr` / `swiftvr-inline`, also the `swiftvr
 
 ---
 
+### 6.5 Optional: RelayVSR (whole-frame upscaling and redrawing LTX windows)
+
+RelayVSR is used in three places, all CLI only: `jasna-postprocess --upscale relayvsr` (upscales the whole frame of a finished video), jasna's own `--upscale relayvsr` (restores and upscales in one run), and `--secondary-restoration relayvsr` with an LTX model (redraws the windows). It needs the fork [`sh202603/RelayVSR`](https://github.com/sh202603/RelayVSR) (branch `windows-support`) checked out with its own `uv sync --locked --extra cu128` venv and the weights of each scale (the 2x and the 4x sets are separate); pass the checkout with `--relayvsr-repo`. Nothing is installed into jasna's venv. Setup instructions: [What RelayVSR needs](postprocess.md#what-relayvsr-needs) in postprocess.md; on LTX windows: [changes_vs_upstream.md, 3.10](changes_vs_upstream.md#310-redrawing-ltx-windows-with-swiftvr-in-the-run---secondary-restoration-swiftvr-inline--swiftvr-distill).
+
+---
+
+### 6.6 Optional: kukkiri's LTX weights
+
+The LTX-2.5 weights for mosaic restoration that [kukkiri](https://github.com/treehog2/kukkiri) publishes as plaintext safetensors (`kiyo-ltx-v1`) run on jasna's LTX path once the bundled script `scripts/ltx_lora_training/convert_kukkiri_ltx.py` has converted them (CLI: `--restoration-model-name ltx --restoration-model-path <the converted folder>`; for the GUI, convert into `model_weights/ltx-restore/`). The weights are not part of jasna: download them from their publisher (14.8 GB, plus 13.4 GB for the converted transformer). The conversion needs no extra package. Checked on a 16 GB GPU. Besides `rtx-super-res`, the SwiftVR of Section 6.4 and the RelayVSR of Section 6.5 can serve as the secondary restoration. Steps: [ltx_kukkiri.md](ltx_kukkiri.md).
+
+---
+
 ## 7. Run from source / smoke test
 
 With Sections 1–6 done, run Jasna directly from the source checkout inside the venv:

@@ -308,6 +308,18 @@ SwiftVR（`--secondary-restoration swiftvr` / `swiftvr-inline`。`--ltx-crop-vsr
 
 ---
 
+### 6.5 オプション: RelayVSR（全画面アップスケールと LTX window の描き直し）
+
+RelayVSR は 3 か所で使える。`jasna-postprocess --upscale relayvsr`（復元済みの動画の全画面アップスケール）、本体の `--upscale relayvsr`（復元と同じ実行で拡大）、LTX モデルでの `--secondary-restoration relayvsr`（window の描き直し）で、いずれも CLI のみである。fork [`sh202603/RelayVSR`](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）のチェックアウトと `uv sync --locked --extra cu128` の専用 venv、倍率ごとの重み（2 倍用と 4 倍用は別の組）を必要とし、チェックアウトの場所を `--relayvsr-repo` で渡す。jasna の venv には何も入らない。セットアップ手順は [postprocess.md の「RelayVSR に必要なもの」](postprocess.md#relayvsr-に必要なもの)、LTX window での使い方は [changes_vs_upstream.md の 3.10](changes_vs_upstream.md#310-ltx-実行中の-window-を-swiftvr-で描き直す--secondary-restoration-swiftvr-inline--swiftvr-distill) を参照。
+
+---
+
+### 6.6 オプション: kukkiri の LTX 重み
+
+[kukkiri](https://github.com/treehog2/kukkiri) が平文の safetensors で公開しているモザイク復元用の LTX-2.5 重み（`kiyo-ltx-v1`）は、同梱のスクリプト `scripts\ltx_lora_training\convert_kukkiri_ltx.py` で変換すると、jasna の LTX 経路で使える（CLI は `--restoration-model-name ltx --restoration-model-path <変換先のフォルダー>`、GUI は変換先を `model_weights\ltx-restore\` にする）。重みは jasna に含まれず、配布元から各自で取得する（14.8 GB。変換後の transformer が別に 13.4 GB）。変換に追加のパッケージは要らない。16 GB の GPU で確認しており、frozen ビルドでは使えない。二次復元には `rtx-super-res` のほか、6.4 節の SwiftVR と 6.5 節の RelayVSR も選べる。手順は [ltx_kukkiri.md](ltx_kukkiri.md) を参照。
+
+---
+
 ## 7. ソースから実行 / 動作確認
 
 1〜6節が完了したら、venv 内でソースチェックアウトから直接 Jasna を実行する:
