@@ -16,8 +16,8 @@ LTX-2.x Community License の派生物なので、配布元から各自で取得
 
 | | |
 | --- | --- |
-| GPU | INT8 の LTX 経路が動く NVIDIA GPU。16 GB で確認。 |
-| ディスク | 取得する重み 14.8 GB と、変換後の transformer 13.4 GB。VAE はハードリンクなので増えません。 |
+| GPU | INT8 の LTX 経路が動く NVIDIA GPU。16 GB で確認。高速モード（4 章）は RTX 50 シリーズ。 |
+| ディスク | 取得する重み 14.8 GB と、変換後の transformer 13.4 GB。VAE はハードリンクなので増えません。高速モードのファイルはさらに 7.7 GB、bf16 の base から変換する場合（5 章）は取得する重みがさらに 43.3 GB。 |
 | jasna | このフォークの開発インストール（[Linux](building_linux.md)、[Windows](building_windows.md)）。ビルド済みの配布物（frozen build）では使えません（[既知の制限](#既知の制限)）。 |
 
 ## 1. 重みを取得する
@@ -52,7 +52,7 @@ Get-FileHash kiyo-ltx-v1-*.safetensors -Algorithm SHA256
 | `kiyo-ltx-v1-vae.safetensors` | 1,452,269,922 | `685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d` |
 | `kiyo-ltx-v1-prompt.safetensors` | 8,388,704 | `46f8652e075d12b501f6a21bda80e373dd956aa0f1ce897ca0c82ff7b21af511` |
 
-同じ場所にある `kiyo-ltx-v1-lora.safetensors` は使いません。
+同じ場所にある `kiyo-ltx-v1-lora.safetensors` は、[bf16 の base から変換する](#5-bf16-の-base-から変換する)ときだけ使います。
 
 ## 2. 変換する
 
@@ -98,7 +98,7 @@ LTX の他のオプション（`--ltx-large-canvas`、`--ltx-overlap`、`--ltx-s
 `--secondary-restoration rtx-super-res` など）はそのまま使えます。
 二次復元には `swiftvr-inline`、`swiftvr-distill`、`relayvsr` も選べます
 （[changes_vs_upstream.md §3.10](changes_vs_upstream.md#310-ltx-実行中の-window-を-swiftvr-で描き直す--secondary-restoration-swiftvr-inline--swiftvr-distill)。実測もそこにあります）。
-`--ltx-fast` は使えません（[既知の制限](#既知の制限)）。
+`--ltx-fast` には NVFP4 のファイルが要ります（[高速モード（NVFP4）](#4-高速モードnvfp4)）。
 
 ### GUI で使う
 
@@ -129,7 +129,8 @@ GUI は、jasna の checkout で起動します（`.venv\Scripts\python -m jasna
 `model_weights` は起動したフォルダーのものが先に使われるので、別のフォルダーから起動すると、そこに `model_weights` があればそちらを読みます。
 
 復元モデルで「LTX（標準画質）」（2-step）を選びます。
-ほかの LTX の画質と「高速モード」（NVFP4）は、対応するファイルが無いので選んでも開始できません。
+ほかの LTX の画質は、対応するファイルが無いので選んでも開始できません。
+「高速モード」（NVFP4）は、NVFP4 のファイルをフォルダーに置けば開始できます（[高速モード（NVFP4）](#4-高速モードnvfp4)）。
 VAE の encoder と decoder は「自動」のままにします。
 
 開始する前に、「お試しモード（速度テスト）」がオフになっていることを確かめます。
@@ -137,6 +138,74 @@ VAE の encoder と decoder は「自動」のままにします。
 その実行は重みなしの速度テストで、出力は復元されません。
 このとき、進捗の表示の末尾に `(trial)` が付きます。
 kukkiri の重みで走っているときは `(trial)` が付かず、ログの `settings:` の行に `"weights_source":"kukkiri ..."` が出ます。
+
+## 4. 高速モード（NVFP4）
+
+`--ltx-fast` は transformer を NVFP4（重みも活性も 4 bit）で実行します。RTX 50 シリーズの GPU が要ります。
+`--quant nvfp4` を付けると、そのためのファイル `ltx-restore-alpha1-distill2-nvfp4.safetensors`（7.7 GB）を INT8 のファイルの隣に書きます。
+VAE のファイルは共通なので、1 つのフォルダーで両方を使えます。
+
+```bash
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py ~/kukkiri-ltx-v1 model_weights/ltx-kukkiri --quant nvfp4
+.venv/bin/python -m jasna --input in.mp4 --output out.mp4 \
+    --restoration-model-name ltx --restoration-model-path model_weights/ltx-kukkiri --ltx-fast
+```
+
+Windows:
+
+```powershell
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py D:\kukkiri-ltx-v1 model_weights\ltx-kukkiri --quant nvfp4
+.venv\Scripts\python -m jasna --input in.mp4 --output out.mp4 `
+    --restoration-model-name ltx --restoration-model-path model_weights\ltx-kukkiri --ltx-fast
+```
+
+スクリプトが表示する誤差は 0.10 前後になります（実測 0.1022）。4 bit の丸めは 8 bit よりずっと粗いためです。
+NVFP4 になるのはブロックあたり 10 個の Linear（attention の射影と feed-forward）で、gate の射影は bf16 で保存します。upstream の NVFP4 ファイルと同じ構成です。
+量子化は、ランタイムが活性に使うものと同じです（行の入力 16 個ごとに 1 つのスケール、最近接丸め）。データを使った較正はしていません。
+
+ある GPU で NVFP4 を初めて実行すると、jasna はその GPU とモデルの速度テストを先に走らせます（RTX 5060 Ti で 42 秒）。2 回目からは走りません。
+
+## 5. bf16 の base から変換する
+
+kukkiri の transformer は、LTX-2.5 の distilled の transformer に kukkiri の復元 LoRA を結合し、INT8 に丸めたものです。
+この 2 つのファイルから変換すれば、重みの丸めは 2 回ではなく 1 回で済みます。
+
+| ファイル | サイズ | 入手先 |
+| --- | --- | --- |
+| `ltx-2.5-22b-distilled-transformer-bf16.safetensors` | 42,018,190,584 バイト | <https://huggingface.co/Lightricks/LTX-2.5> の `diffusion_models/`。ライセンスに同意した Hugging Face のログインが要ります。`dev` ではなく `distilled` を取ります（サイズは同じです）。SHA-256 `31eb3cad89b9e54e99dd3baf286f70825ac4f6c660a70d9184d895be76d7bff4` |
+| `kiyo-ltx-v1-lora.safetensors` | 1,308,756,832 バイト | kukkiri の `ltx-v1/`。ほかのファイルと同じ場所です。SHA-256 `806ea78fcfdd09db0623f5f8f009606be472cb383c51359aa7d732308c3b10ce` |
+
+LoRA を kukkiri のほかのファイルと同じフォルダーに置き、base を `--base` で渡します。
+VAE とプロンプトのファイルは、これまでどおりそのフォルダーから読みます。kukkiri の transformer は無くてもかまいません。
+
+```bash
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py ~/kukkiri-ltx-v1 model_weights/ltx-kukkiri \
+    --base ~/ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
+```
+
+Windows:
+
+```powershell
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py D:\kukkiri-ltx-v1 model_weights\ltx-kukkiri `
+    --base D:\ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
+```
+
+`--quant` ごとに 1 回ずつ実行します。
+スクリプトは base の映像側だけを読み（音声側と connector は読み飛ばします）、LoRA の 480 モジュールを、メタデータにある強さ（1.0）で結合します。
+フォルダーに kukkiri の transformer もあれば、結合した重みをそれと比べます。
+
+```text
+  fused LoRA modules: 480, scale 1
+  against kukkiri's published transformer: linears differ by at most 0.0332 (its INT8 rounding), 786 of 786 other tensors identical
+```
+
+この大きさの差は、kukkiri の INT8 の丸めです。base を取り違える（`dev` のファイル）と、差が大きくなり、一致しないテンソルが出ます。
+
+得られるものは小さいです。
+INT8 では、層ごとの誤差はどちらの経路でも 0.0145 です（スクリプトは、量子化する元の重みに対する誤差を測ります）。2 つの INT8 ファイルの出力の差は、20 秒のクリップで PSNR 40.6 dB でした。
+NVFP4 では、4 bit の丸め（0.10）が、避けられる INT8 の丸め（0.01 から 0.03）よりずっと大きいです。
+どちらの経路でも、出力の設定タグに出所が入ります。例:
+`"weights_source":"LTX-2.5 ltx-2.5-22b-distilled-transformer-bf16.safetensors + kukkiri kiyo-ltx-v1-lora.safetensors (bf16 + LoRA -> NVFP4)"`。
 
 ## 変換の中身
 
@@ -167,16 +236,17 @@ jasna はこれをモデルファイルのメタデータから読むので、�
 - **Windows**（RTX 5060 Ti、2026-11-27、v0.12.3 ベース）: 480p から 1080p、24 から 59.94 fps の 8 本（10 秒から 355 秒）が完走し、フレーム数と長さは入力と一致しました。denoise は 1 step 約 2.05 秒でした。利用者の目視では、自前の IC-LoRA モデルよりよく復元できていました。
 - **Windows**（RTX 5060 Ti、2026-11-27、v0.12.4 ベース）: 変換は誤差 0.0144、40 秒。同梱のテストクリップが 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` 併用の 3 通りで完走しました（300 フレーム）。denoise は 512 px で 2.04 秒 / window-step、768 px で 5.65 秒、decode は 2.43 秒 / window と 5.72 秒です。カード全体の VRAM の最大は 512 px で 13.3 GB、768 px で 15.5 GB でした（ほかのアプリの約 2.5 GB を含みます）。GUI では、画面を操作して 1080p の 6242 フレーム（56 window）を RTX Super Res 併用で処理し、LTX 部分は 541 秒でした。出力の設定タグに `weights_source` が入り、利用者の目視で合格しました。
 - **Windows**（RTX 5060 Ti、2026-11-28）: `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr` を併用した実行も 512 px で完走しました（30 秒素材 2 本）。`swiftvr-distill` は 768 px でも完走しました。実測は [changes_vs_upstream.md の 3.10](changes_vs_upstream.md#310-ltx-実行中の-window-を-swiftvr-で描き直す--secondary-restoration-swiftvr-inline--swiftvr-distill) にあります。
+- **Windows**（RTX 5060 Ti、2026-12-02、NVFP4 と bf16 の base）: `--ltx-fast` が、同梱のテストクリップと 720p の 20 秒素材（602 フレーム、21 window）で完走しました。kukkiri の INT8 の transformer から変換したファイルと、bf16 の base と LoRA から変換したファイルの両方です。denoise は 1.67 から 1.72 秒 / window-step で、INT8 は 2.05 から 2.11 秒でした。48 ブロックがすべて常駐し（INT8 は 34 から 36）、VRAM の最大は 10.4 GB です（INT8 は 12.5 から 12.9 GB）。20 秒素材の LTX 部分は 165 秒で、INT8 は 187 から 191 秒でした。復元された領域で、NVFP4 の出力と INT8 の出力の PSNR は平均 33.8 dB（最も低いフレームで 29.1 dB）です。利用者は目視で NVFP4 の出力を許容できると判断し、INT8 から変換したファイルと bf16 の base から変換したファイルの出力に違いを見分けられませんでした。Linux では実行していません。
 - **diffusion VAE との互換**: kukkiri の transformer の出力は、LTX-2.5 の diffusion VAE でも decode できました。同じクリップで conv decoder の出力との PSNR は 45 dB、所要時間は同じでした。モデルフォルダーの `vae.safetensors` と `vae-decoder-full.safetensors` を diffusion VAE のものに置き換えると、この経路になります。画質の優劣は比べていません。
 - テスト: `tests/test_ltx_position_fps_modi.py`, `test_ltx_conv_vae_modi.py`, `test_convert_kukkiri_ltx_modi.py`, `test_settings_tag_modi.py`。
 
 ## 既知の制限
 
 - **frozen build では使えません。** 平文のモデルファイルを読むのは開発インストールだけです。
-- **`--ltx-fast`（NVFP4）は使えません。** 変換スクリプトは INT8 のファイルだけを作ります。
+- **NVFP4 のファイルは、較正なしの最近接丸めで作ります。** upstream が NVFP4 のファイルをどう作っているかは公開されていないので、ここでの `--ltx-fast` の画質から upstream のものは推し量れません。
 - **conv decoder は window を分割しません。** diffusion decoder にあるタイル分割と、メモリ不足時の再試行の対象外です。16 GB の GPU では 768 px の canvas でも足りましたが、それより小さい GPU では確認していません。
 - **学習時と window の長さが違います。** kukkiri は 97 フレームのクリップで学習していますが、jasna は 121 フレームの window で処理します。静止画では破綻が見えませんでしたが、時間方向への影響は調べていません。
-- **再量子化の誤差が乗ります。** 配布されている重みがすでに INT8 なので、変換後の重みは 2 回分の丸めを含みます。
+- **再量子化の誤差が乗ります。** 配布されている重みがすでに INT8 なので、変換後の重みは 2 回分の丸めを含みます。[bf16 の base から変換する](#5-bf16-の-base-から変換する)と、これを避けられます。
 
 ## ライセンスと配布
 

@@ -15,8 +15,8 @@ Everything here was run on Linux x86-64 (RTX 5080, 16 GB) and Windows (RTX 5060 
 
 | | |
 | --- | --- |
-| GPU | An NVIDIA GPU that runs jasna's INT8 LTX path. Checked with 16 GB. |
-| Disk | 14.8 GB for the download and 13.4 GB for the converted transformer. The VAE is a hard link and costs nothing. |
+| GPU | An NVIDIA GPU that runs jasna's INT8 LTX path. Checked with 16 GB. Fast mode (section 4) needs an RTX 50 series GPU. |
+| Disk | 14.8 GB for the download and 13.4 GB for the converted transformer. The VAE is a hard link and costs nothing. The fast-mode file is another 7.7 GB; converting from the bf16 base (section 5) downloads another 43.3 GB. |
 | jasna | A development install of this fork ([Linux](building_linux.md), [Windows](building_windows.md)). A built distribution (frozen build) cannot use these weights ([Known limits](#known-limits)). |
 
 ## 1. Download the weights
@@ -51,7 +51,8 @@ Write `curl.exe`, not `curl` (in Windows PowerShell 5.1 `curl` is an alias of an
 | `kiyo-ltx-v1-vae.safetensors` | 1,452,269,922 | `685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d` |
 | `kiyo-ltx-v1-prompt.safetensors` | 8,388,704 | `46f8652e075d12b501f6a21bda80e373dd956aa0f1ce897ca0c82ff7b21af511` |
 
-`kiyo-ltx-v1-lora.safetensors` in the same folder is not used.
+`kiyo-ltx-v1-lora.safetensors` in the same folder is needed only for
+[converting from the bf16 base](#5-converting-from-the-bf16-base).
 
 ## 2. Convert
 
@@ -93,8 +94,8 @@ Windows:
 ```
 
 The other LTX options (`--ltx-large-canvas`, `--ltx-overlap`, `--ltx-seed`,
-`--secondary-restoration rtx-super-res` and so on) work as usual. `--ltx-fast` does not
-([Known limits](#known-limits)).
+`--secondary-restoration rtx-super-res` and so on) work as usual. `--ltx-fast` needs the NVFP4 file
+([Fast mode (NVFP4)](#4-fast-mode-nvfp4)).
 The secondary restoration can also be `swiftvr-inline`, `swiftvr-distill` or `relayvsr`
 ([changes_vs_upstream.md §3.10](changes_vs_upstream.md#310-redrawing-ltx-windows-with-swiftvr-in-the-run---secondary-restoration-swiftvr-inline--swiftvr-distill), with measurements).
 
@@ -129,13 +130,86 @@ Start the GUI from the jasna checkout (`.venv\Scripts\python -m jasna`, on Linux
 starting elsewhere reads that folder's `model_weights` if it has one.
 
 Pick "LTX (Standard Quality)" (the 2-step model) as the restoration model. The other LTX
-qualities and "fast" (NVFP4) have no files here, so a run with them does not start. Leave the VAE
+qualities have no files here, so a run with them does not start; "fast" (NVFP4) starts once the
+NVFP4 file is in the folder ([Fast mode (NVFP4)](#4-fast-mode-nvfp4)). Leave the VAE
 encoder and decoder on "auto".
 
 Before starting, check that "Trial mode (speed test)" is off. With no model files in
 `model_weights/ltx-restore/` the GUI locks trial mode on, and that run is a speed test without
 weights: its output is not restored, and the progress line ends in `(trial)`. A run on kukkiri's
 weights shows no `(trial)`, and the `settings:` line of the log has `"weights_source":"kukkiri ..."`.
+
+## 4. Fast mode (NVFP4)
+
+`--ltx-fast` runs the transformer in NVFP4 (4-bit weights and activations) and needs an RTX 50
+series GPU. `--quant nvfp4` writes that file, `ltx-restore-alpha1-distill2-nvfp4.safetensors`
+(7.7 GB), beside the INT8 one; the two share the VAE files, so one folder serves both.
+
+```bash
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py ~/kukkiri-ltx-v1 model_weights/ltx-kukkiri --quant nvfp4
+.venv/bin/python -m jasna --input in.mp4 --output out.mp4 \
+    --restoration-model-name ltx --restoration-model-path model_weights/ltx-kukkiri --ltx-fast
+```
+
+Windows:
+
+```powershell
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py D:\kukkiri-ltx-v1 model_weights\ltx-kukkiri --quant nvfp4
+.venv\Scripts\python -m jasna --input in.mp4 --output out.mp4 `
+    --restoration-model-name ltx --restoration-model-path model_weights\ltx-kukkiri --ltx-fast
+```
+
+The error the script prints is about 0.10 here (0.1022): four bits round much more coarsely than
+eight. Ten linears per block become NVFP4 (the attention projections and the feed-forward); the
+gate projections are stored in bf16, as in upstream's NVFP4 files. The quantizer is the one the
+runtime applies to activations (one scale per 16 inputs of a row, round to nearest); it is not
+calibrated on data.
+
+The first NVFP4 run on a GPU starts with jasna's speed test for that GPU and model (42 s on an
+RTX 5060 Ti); later runs do not.
+
+## 5. Converting from the bf16 base
+
+kukkiri's transformer is LTX-2.5's distilled transformer with kukkiri's restore LoRA fused in,
+rounded to INT8. Converting from those two files instead rounds the weights once, not twice.
+
+| File | Size | From |
+| --- | --- | --- |
+| `ltx-2.5-22b-distilled-transformer-bf16.safetensors` | 42,018,190,584 bytes | <https://huggingface.co/Lightricks/LTX-2.5>, folder `diffusion_models/`. Needs a Hugging Face login that has accepted the license. Take the `distilled` file, not `dev` (same size). SHA-256 `31eb3cad89b9e54e99dd3baf286f70825ac4f6c660a70d9184d895be76d7bff4` |
+| `kiyo-ltx-v1-lora.safetensors` | 1,308,756,832 bytes | kukkiri's `ltx-v1/` folder, next to the other files. SHA-256 `806ea78fcfdd09db0623f5f8f009606be472cb383c51359aa7d732308c3b10ce` |
+
+Put the LoRA in the folder with kukkiri's other files and pass the base with `--base`. The VAE
+and the prompt file are still read from that folder; kukkiri's transformer is not needed.
+
+```bash
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py ~/kukkiri-ltx-v1 model_weights/ltx-kukkiri \
+    --base ~/ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
+```
+
+Windows:
+
+```powershell
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py D:\kukkiri-ltx-v1 model_weights\ltx-kukkiri `
+    --base D:\ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
+```
+
+Run it once per `--quant`. The script reads only the video branch of the base (its audio branch
+and connectors are skipped) and fuses the LoRA's 480 modules at the strength its metadata gives
+(1.0). When kukkiri's transformer is in the folder too, it also compares the two:
+
+```text
+  fused LoRA modules: 480, scale 1
+  against kukkiri's published transformer: linears differ by at most 0.0332 (its INT8 rounding), 786 of 786 other tensors identical
+```
+
+A difference of that size is the rounding of kukkiri's INT8; a wrong base (the `dev` file) gives
+a larger one and tensors that are not identical.
+
+What it buys is small. For INT8 the error per layer is 0.0145 either way (it is measured against
+the weights the script quantizes); the outputs of the two INT8 files differ by 40.6 dB PSNR on a
+20 s clip. For NVFP4 the 4-bit rounding (0.10) dwarfs the INT8 rounding it avoids (0.01 to 0.03).
+The output's settings tag names the source either way, for example
+`"weights_source":"LTX-2.5 ltx-2.5-22b-distilled-transformer-bf16.safetensors + kukkiri kiyo-ltx-v1-lora.safetensors (bf16 + LoRA -> NVFP4)"`.
 
 ## What the conversion does
 
@@ -166,16 +240,17 @@ The two runtime changes leave the behaviour with upstream's model files as it wa
 - **Windows** (RTX 5060 Ti, 2026-11-27, v0.12.3 base): eight clips from 480p to 1080p and 24 to 59.94 fps (10 to 355 s) ran to the end with the input's frame count and duration. Denoising took about 2.05 s per step. By the user's eye it restored better than their own IC-LoRA model.
 - **Windows** (RTX 5060 Ti, 2026-11-27, v0.12.4 base): the conversion gave an error of 0.0144 in 40 s. The bundled test clip ran to the end three ways (300 frames): at 512 px, at 768 px (`--ltx-large-canvas`) and with `--secondary-restoration rtx-super-res`. Denoising took 2.04 s per window-step at 512 px and 5.65 s at 768 px; decoding 2.43 s and 5.72 s per window. Peak VRAM of the whole card was 13.3 GB at 512 px and 15.5 GB at 768 px (about 2.5 GB of that is other applications). In the GUI, driven from the window, a 1080p video of 6242 frames (56 windows) with RTX Super Res took 541 s for the LTX part. The output's settings tag carries `weights_source`, and the result passed by the user's eye.
 - **Windows** (RTX 5060 Ti, 2026-11-28): runs with `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr` also finished at 512 px (two 30 s clips), and `swiftvr-distill` at 768 px too. The measurements are in [3.10 of changes_vs_upstream.md](changes_vs_upstream.md#310-redrawing-ltx-windows-with-swiftvr-in-the-run---secondary-restoration-swiftvr-inline--swiftvr-distill).
+- **Windows** (RTX 5060 Ti, 2026-12-02, NVFP4 and the bf16 base): `--ltx-fast` ran to the end on the bundled test clip and a 20 s 720p clip (602 frames, 21 windows), with files converted from kukkiri's INT8 transformer and from the bf16 base with the LoRA. Denoising took 1.67 to 1.72 s per window-step against 2.05 to 2.11 s for INT8, with all 48 blocks resident (34 to 36 for INT8) and a peak of 10.4 GB of VRAM (12.5 to 12.9 GB). The LTX part of the 20 s clip took 165 s against 187 to 191 s. Inside the restored regions the NVFP4 output is 33.8 dB PSNR (mean, lowest frame 29.1 dB) from the INT8 output. The user judged the NVFP4 output acceptable by eye, and could not tell the output of the files converted from INT8 from that of the files converted from the bf16 base. Not run on Linux.
 - **Works with the diffusion VAE too**: the output of kukkiri's transformer also decodes with LTX-2.5's diffusion VAE. On the same clip the result is 45 dB PSNR from the conv decoder's, in the same time. Replacing `vae.safetensors` and `vae-decoder-full.safetensors` in the model folder with the diffusion VAE's files selects that path. Which looks better has not been compared.
 - Tests: `tests/test_ltx_position_fps_modi.py`, `test_ltx_conv_vae_modi.py`, `test_convert_kukkiri_ltx_modi.py`, `test_settings_tag_modi.py`.
 
 ## Known limits
 
 - **Not in a frozen build.** Only a development install reads plaintext model files.
-- **No `--ltx-fast` (NVFP4).** The converter writes the INT8 file only.
+- **The NVFP4 file is rounded to nearest, without calibration.** How upstream makes its NVFP4 files is not public, so the quality of `--ltx-fast` here says nothing about upstream's.
 - **The conv decoder does not split a window.** It has neither the tiling nor the retry after an out-of-memory error that the diffusion decoder has. A 16 GB GPU had room for the 768 px canvas; smaller GPUs have not been checked.
 - **The window is longer than in training.** kukkiri trains on 97-frame clips, jasna runs 121-frame windows. Stills showed no defects; the effect over time has not been examined.
-- **A second quantization error.** The published weights are INT8 already, so the converted ones carry the rounding of both.
+- **A second quantization error.** The published weights are INT8 already, so the converted ones carry the rounding of both. [Converting from the bf16 base](#5-converting-from-the-bf16-base) avoids it.
 
 ## License and distribution
 

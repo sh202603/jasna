@@ -69,6 +69,46 @@ def quantize_convrot(weight: torch.Tensor, device: torch.device) -> tuple[torch.
     return codes[:rows].contiguous().cpu(), scales[:rows].contiguous().cpu()
 
 
+# +modi: NVFP4 W4A4 (--ltx-fast). The gate projections stay bf16, as in upstream's NVFP4 files.
+NVFP4_NAMES = frozenset(name for name in T.LINEAR_NAMES if not name.endswith("to_gate_logits"))
+_FP4_MAGNITUDES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+_SCALE_TILE_ROWS, _SCALE_TILE_COLS = 128, 4  # the cuBLAS tiling of T.swizzle_block_scales
+
+
+def nvfp4_scale_shape(shape: tuple[int, ...]) -> tuple[int, int]:
+    """Shape of the tiled block scales of an ``(out, in)`` weight (zero-padded to whole tiles)."""
+    rows, cols = shape[0], shape[1] // T.FP4_BLOCK
+    return -(-rows // _SCALE_TILE_ROWS) * _SCALE_TILE_ROWS, -(-cols // _SCALE_TILE_COLS) * _SCALE_TILE_COLS
+
+
+def quantize_nvfp4(weight: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """``(out, in)`` weight -> (``weight`` uint8 ``(out, in/2)`` packed E2M1, ``weight_scale``
+    float8_e4m3fn tiled block scales, ``weight_scale_2`` fp32 scalar): the layout of
+    ``jasna.ltx.transformer``, with its own quantizer (one block scale per 16 inputs of a row,
+    one tensor scale ``amax / (6 * 448)``, round to nearest even)."""
+    if weight.shape[1] % T.FP4_BLOCK:
+        raise ValueError(f"NVFP4 needs a width divisible by {T.FP4_BLOCK}, got {weight.shape[1]}")
+    w = weight.to(device=device, dtype=torch.float32)
+    tensor_scale = T.fp4_tensor_scale(w)
+    packed, block_scales = T.quantize_fp4(w, tensor_scale)
+    return packed.contiguous().cpu(), block_scales.contiguous().cpu(), tensor_scale.float().cpu()
+
+
+def dequantize_nvfp4(packed: torch.Tensor, block_scales: torch.Tensor, tensor_scale: torch.Tensor) -> torch.Tensor:
+    """The fp32 ``(out, in)`` weight an NVFP4 triple of ``quantize_nvfp4`` decodes to."""
+    rows, cols = packed.shape[0], packed.shape[1] * 2 // T.FP4_BLOCK
+    tiled_rows, tiled_cols = block_scales.shape
+    tiles = block_scales.view(torch.uint8).view(
+        tiled_rows // _SCALE_TILE_ROWS, tiled_cols // _SCALE_TILE_COLS, 32, 4, _SCALE_TILE_COLS
+    )
+    scales = tiles.permute(0, 3, 2, 1, 4).reshape(tiled_rows, tiled_cols)[:rows, :cols].contiguous()
+    scales = scales.view(torch.float8_e4m3fn).float() * tensor_scale.float()
+    codes = torch.stack((packed >> 4, packed & 15), dim=-1).view(rows, cols, T.FP4_BLOCK)
+    magnitudes = torch.tensor(_FP4_MAGNITUDES, device=packed.device)[(codes & 7).long()]
+    values = torch.where((codes & 8) > 0, -magnitudes, magnitudes)
+    return (values * scales.unsqueeze(-1)).view(rows, -1)
+
+
 def selftest(device: torch.device) -> None:
     torch.manual_seed(0)
     for out_f, in_f in ((32, 4096), (4096, 4096), (4096, 16384)):
