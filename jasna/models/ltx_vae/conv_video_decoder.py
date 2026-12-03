@@ -16,6 +16,11 @@ from torch import nn
 
 from jasna.models.ltx_vae.ops import PerChannelStatistics, PixelNorm, unpatchify
 from jasna.models.ltx_vae.tiling import SpatioTemporalScaleFactors
+from jasna.tensor_utils import compile_static
+
+DECODER_COMPILE_MODE = "default"
+"""``max-autotune-no-cudagraphs`` decodes a 512 px window only ~1% faster and its first compile
+takes ~95 s longer."""
 
 _UPSAMPLE_STRIDES = {
     "compress_space": (1, 2, 2),
@@ -133,3 +138,23 @@ class ConvVideoDecoder(nn.Module):
             sample = up_block(sample)
         sample = self.conv_out(self.conv_act(self.conv_norm_out(sample)))
         return unpatchify(sample, patch_size_hw=self.patch_size)
+
+
+def decode_whole(decoder: ConvVideoDecoder, sample: torch.Tensor) -> torch.Tensor:
+    return decoder(sample)
+
+
+_decode_whole = decode_whole
+
+
+def compile_conv_video_decoder(device: torch.device, dtype: torch.dtype) -> None:
+    """Compile the decoder's forward (computing in ``dtype``) with static shapes (one graph per
+    window shape); CUDA inputs use it from then on. A 512 px window decodes ~26% faster."""
+    global _decode_whole
+    if _decode_whole is decode_whole:
+        _decode_whole = compile_static(decode_whole, mode=DECODER_COMPILE_MODE, device=device, dtype=dtype)
+
+
+def decode_window(decoder: ConvVideoDecoder, sample: torch.Tensor) -> torch.Tensor:
+    """``decoder(sample)``, compiled for CUDA inputs once :func:`compile_conv_video_decoder` ran."""
+    return (_decode_whole if sample.is_cuda else decode_whole)(decoder, sample)

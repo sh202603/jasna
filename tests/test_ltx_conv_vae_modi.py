@@ -7,7 +7,7 @@ import json
 import pytest
 import torch
 
-from jasna.models.ltx_vae import loader
+from jasna.models.ltx_vae import conv_video_decoder, loader
 from jasna.models.ltx_vae.conv_video_decoder import ConvVideoDecoder
 
 CONV_VAE_CONFIG = {
@@ -111,3 +111,40 @@ def test_decode_latent_runs_the_conv_decoder_whole() -> None:
 
     assert video.dtype == latent.dtype
     assert torch.equal(video, expected)
+
+
+def test_conv_decoder_compiles_once_with_static_shapes(monkeypatch) -> None:
+    monkeypatch.setattr(conv_video_decoder, "_decode_whole", conv_video_decoder.decode_whole)
+    monkeypatch.setattr(conv_video_decoder, "compile_static", lambda fn, **kwargs: calls.append(kwargs) or (lambda *a: fn(*a)))
+    calls = []
+
+    conv_video_decoder.compile_conv_video_decoder(torch.device("cuda"), torch.bfloat16)
+    conv_video_decoder.compile_conv_video_decoder(torch.device("cuda"), torch.bfloat16)
+
+    assert calls == [{"mode": "default", "device": torch.device("cuda"), "dtype": torch.bfloat16}]
+
+
+def test_conv_decoder_cpu_input_stays_eager(monkeypatch) -> None:
+    def compiled(decoder, sample):
+        raise AssertionError("a CPU input took the compiled decode")
+
+    monkeypatch.setattr(conv_video_decoder, "_decode_whole", compiled)
+    decoder = ConvVideoDecoder(**loader.conv_decoder_kwargs(CONV_VAE_CONFIG)).eval()
+    latent = torch.randn(1, 8, 2, 2, 2)
+
+    with torch.no_grad():
+        assert torch.equal(conv_video_decoder.decode_window(decoder, latent), decoder(latent))
+
+
+@pytest.mark.parametrize(("half", "compiled"), ((torch.bfloat16, True), (torch.float16, False)))
+def test_load_conv_decoder_compiles_only_in_bf16(monkeypatch, half, compiled) -> None:
+    calls = []
+    monkeypatch.setattr(loader, "half_dtype", lambda device: half)
+    monkeypatch.setattr(loader, "compile_conv_video_decoder", lambda device, dtype: calls.append(dtype))
+    source = ConvVideoDecoder(**loader.conv_decoder_kwargs(CONV_VAE_CONFIG)).eval()
+    checkpoint = {f"decoder.{name}": tensor.clone() for name, tensor in source.state_dict().items()}
+
+    decoder = loader._load_conv_video_decoder(CONV_VAE_CONFIG, checkpoint, torch.device("cpu"))
+
+    assert calls == ([torch.bfloat16] if compiled else [])
+    assert decoder.conv_in.conv.weight.dtype == (torch.bfloat16 if compiled else torch.float32)

@@ -16,7 +16,7 @@ from jasna.accelerator import KernelBackend, kernel_backend
 from jasna.ltx.host_tensors import read_host_tensors, zero_tensors
 from jasna.ltx.kernel_policy import gpu_architecture
 from jasna.ltx.model_files import open_tensors
-from jasna.models.ltx_vae.conv_video_decoder import ConvVideoDecoder
+from jasna.models.ltx_vae.conv_video_decoder import ConvVideoDecoder, compile_conv_video_decoder, decode_window
 from jasna.models.ltx_vae.diffusion_video_decoder import DiffusionVideoDecoder
 from jasna.models.ltx_vae.tiling import TileSizeConfig
 from jasna.models.ltx_vae.transformer import compile_diffusion_blocks, decoder_kernels, use_kernels
@@ -254,11 +254,14 @@ def conv_decoder_kwargs(config: dict) -> dict:
 
 def _load_conv_video_decoder(config: dict, checkpoint: dict[str, torch.Tensor], device: torch.device) -> ConvVideoDecoder:
     """Eval ``ConvVideoDecoder`` in bf16 (fp32 before SM 8.0: its activations are not checked against
-    fp16's range). It runs eagerly and takes no fine-tuned overlay."""
+    fp16's range), taking no fine-tuned overlay. In bf16 its forward is compiled; fp32 stays eager
+    (not measured compiled)."""
     kwargs = conv_decoder_kwargs(config)
     state = {key.removeprefix("decoder."): value for key, value in checkpoint.items()}
     dtype = torch.bfloat16 if half_dtype(device) == torch.bfloat16 else torch.float32
     decoder = _build(lambda: ConvVideoDecoder(**kwargs), state, device, dtype)
+    if dtype == torch.bfloat16:
+        compile_conv_video_decoder(device, dtype)
     return decoder.to(memory_format=torch.channels_last_3d)
 
 
@@ -331,7 +334,7 @@ def decode_latent(
     if isinstance(decoder, ConvVideoDecoder):
         weight = decoder.conv_in.conv.weight
         sample = latent.to(dtype=weight.dtype, memory_format=torch.channels_last_3d)
-        return decoder(sample).to(latent.dtype)
+        return decode_window(decoder, sample).to(latent.dtype)
     _b, _c, frames, height, width = latent.shape
     scale = decoder.video_downscale_factors
     pixels = (frames - 1) * scale.time + 1, height * scale.height, width * scale.width
