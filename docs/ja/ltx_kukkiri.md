@@ -223,11 +223,11 @@ kukkiri の transformer は、テンソルの構成が jasna の LTX モデル�
 サンプラーの設定は kukkiri の `ltx.py` のものです（sigmas 1.0 / 0.725 / 0.0 の 2 step、CFG なし、STG なし）。
 jasna はこれをモデルファイルのメタデータから読むので、変換時に書き込むだけで済みます。
 
-ランタイムの変更は次の 2 つで、upstream のモデルファイルを読むときの動作は変えません。
+ランタイムの変更は次の 3 つで、upstream のモデルファイルを読むときの動作は変えません。
 
 - **`position_fps`**（`jasna/ltx/sampler.py`、`jasna/ltx/transformer.py`）: モデルファイルのメタデータに `position_fps` があれば、時間位置をそのフレームレートで計算します。無ければ upstream と同じ 24 です。このキーはこのフォーク独自のものです。
 - **設定タグ**（`jasna/settings_tag.py`、`jasna/ltx/model_files.py`）: 変換後のファイルは upstream の 2-step モデルのファイル名で置くので、出力に書く設定タグの `weights` だけでは upstream の重みと区別できません。変換器はメタデータ `converted_from` に出所を書き、ランタイムはそれがあればタグの `weights_release`（upstream のリリース名）の代わりに `weights_source` として書きます。例: `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"`。
-- **conv VAE**（`jasna/models/ltx_vae/conv_video_decoder.py`、`loader.py`）: VAE の config が `CausalVideoAutoencoder` のとき、encoder は既存のものを使い、decoder は ltx-core から移植した畳み込み decoder を使います。window 全体を 1 回で decode します。
+- **conv VAE**（`jasna/models/ltx_vae/conv_video_decoder.py`、`loader.py`）: VAE の config が `CausalVideoAutoencoder` のとき、encoder は既存のものを使い、decoder は ltx-core から移植した畳み込み decoder を使います。window 全体を 1 回で decode します。bf16 で動く GPU（SM 8.0 以降）では、encoder と同じく形を固定して `torch.compile` でコンパイルします。最初の decode にはコンパイルの時間が十数秒かかります（RTX 5080）。結果は torch のコンパイルのキャッシュに残るので、次の実行からは最初の decode が 2〜3 秒で済みます。fp32 で動く GPU（SM 8.0 より前）ではコンパイルしません。
 
 ## 状態
 
@@ -236,8 +236,9 @@ jasna はこれをモデルファイルのメタデータから読むので、�
 - **Windows**（RTX 5060 Ti、2026-11-27、v0.12.3 ベース）: 480p から 1080p、24 から 59.94 fps の 8 本（10 秒から 355 秒）が完走し、フレーム数と長さは入力と一致しました。denoise は 1 step 約 2.05 秒でした。利用者の目視では、自前の IC-LoRA モデルよりよく復元できていました。
 - **Windows**（RTX 5060 Ti、2026-11-27、v0.12.4 ベース）: 変換は誤差 0.0144、40 秒。同梱のテストクリップが 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` 併用の 3 通りで完走しました（300 フレーム）。denoise は 512 px で 2.04 秒 / window-step、768 px で 5.65 秒、decode は 2.43 秒 / window と 5.72 秒です。カード全体の VRAM の最大は 512 px で 13.3 GB、768 px で 15.5 GB でした（ほかのアプリの約 2.5 GB を含みます）。GUI では、画面を操作して 1080p の 6242 フレーム（56 window）を RTX Super Res 併用で処理し、LTX 部分は 541 秒でした。出力の設定タグに `weights_source` が入り、利用者の目視で合格しました。
 - **Windows**（RTX 5060 Ti、2026-11-28）: `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr` を併用した実行も 512 px で完走しました（30 秒素材 2 本）。`swiftvr-distill` は 768 px でも完走しました。実測は [changes_vs_upstream.md の 3.10](changes_vs_upstream.md#310-ltx-実行中の-window-を-swiftvr-で描き直す--secondary-restoration-swiftvr-inline--swiftvr-distill) にあります。
-- **Windows**（RTX 5060 Ti、2026-12-02、NVFP4 と bf16 の base）: `--ltx-fast` が、同梱のテストクリップと 720p の 20 秒素材（602 フレーム、21 window）で完走しました。kukkiri の INT8 の transformer から変換したファイルと、bf16 の base と LoRA から変換したファイルの両方です。denoise は 1.67 から 1.72 秒 / window-step で、INT8 は 2.05 から 2.11 秒でした。48 ブロックがすべて常駐し（INT8 は 34 から 36）、VRAM の最大は 10.4 GB です（INT8 は 12.5 から 12.9 GB）。20 秒素材の LTX 部分は 165 秒で、INT8 は 187 から 191 秒でした。復元された領域で、NVFP4 の出力と INT8 の出力の PSNR は平均 33.8 dB（最も低いフレームで 29.1 dB）です。利用者は目視で NVFP4 の出力を許容できると判断し、INT8 から変換したファイルと bf16 の base から変換したファイルの出力に違いを見分けられませんでした。Linux では実行していません。
-- **diffusion VAE との互換**: kukkiri の transformer の出力は、LTX-2.5 の diffusion VAE でも decode できました。同じクリップで conv decoder の出力との PSNR は 45 dB、所要時間は同じでした。モデルフォルダーの `vae.safetensors` と `vae-decoder-full.safetensors` を diffusion VAE のものに置き換えると、この経路になります。画質の優劣は比べていません。
+- **Windows**（RTX 5060 Ti、2026-12-02、NVFP4 と bf16 の base）: `--ltx-fast` が、同梱のテストクリップと 720p の 20 秒素材（602 フレーム、21 window）で完走しました。kukkiri の INT8 の transformer から変換したファイルと、bf16 の base と LoRA から変換したファイルの両方です。denoise は 1.67 から 1.72 秒 / window-step で、INT8 は 2.05 から 2.11 秒でした。48 ブロックがすべて常駐し（INT8 は 34 から 36）、VRAM の最大は 10.4 GB です（INT8 は 12.5 から 12.9 GB）。20 秒素材の LTX 部分は 165 秒で、INT8 は 187 から 191 秒でした。復元された領域で、NVFP4 の出力と INT8 の出力の PSNR は平均 33.8 dB（最も低いフレームで 29.1 dB）です。利用者は目視で NVFP4 の出力を許容できると判断し、INT8 から変換したファイルと bf16 の base から変換したファイルの出力に違いを見分けられませんでした。Linux では 2026-12-03 の計測（次の項）で実行しました。
+- **Linux**（RTX 5080、2026-12-03、conv decoder のコンパイル）: 1080p、59.94 fps の 6242 フレーム（56 window、512 px）を `--ltx-fast` で、変更の前後に同じ条件で処理しました。コンパイルのキャッシュがある状態で、decode は 0.99 秒 / window から 0.74 秒 / window に、compose 段は 66.4 秒から 53.4 秒に、LTX 部分は 177.6 秒から 163.0 秒に縮みました。キャッシュの無い最初の実行は、コンパイルの約 13.5 秒が compose 段に加わり、LTX 部分は 176.2 秒でした。VRAM の最大は 10.4 GB で変わらず（denoise 段で出るため）、compose 段の最大は 0.9 GB 減りました。出力は前後とも実行ごとにビット単位で一致し、前後の差は Y の PSNR でフレーム全体 53.7 dB（最も低いフレームで 50.2 dB）です。利用者の目視で違いは問題になりませんでした。
+- **diffusion VAE との互換**: kukkiri の transformer の出力は、LTX-2.5 の diffusion VAE でも decode できました。同じクリップで conv decoder の出力との PSNR は 45 dB、所要時間は同じでした（conv decoder をコンパイルする前の比較です）。モデルフォルダーの `vae.safetensors` と `vae-decoder-full.safetensors` を diffusion VAE のものに置き換えると、この経路になります。画質の優劣は比べていません。
 - テスト: `tests/test_ltx_position_fps_modi.py`, `test_ltx_conv_vae_modi.py`, `test_convert_kukkiri_ltx_modi.py`, `test_settings_tag_modi.py`。
 
 ## 既知の制限
