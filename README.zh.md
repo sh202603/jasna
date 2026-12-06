@@ -245,7 +245,7 @@ jasna --input input_folder --output output_folder
 - [在 Linux 上构建](docs/en/building_linux.md)、[在 Windows 上构建](docs/en/building_windows.md)、
   [Windows 打包版本](docs/en/frozen_build.md)：从源码安装与打包。
 - [用于 Windows 构建指南的代理技能](scripts/agent_skills/README.md)：让 AI 编码代理按步骤执行
-  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。尚未在 Windows 上实际运行。
+  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。全新安装和更新均已在 Windows 上实际运行并确认（2026-12-06）。
 
 ### 基准测试
 

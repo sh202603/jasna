@@ -253,7 +253,8 @@ jasna --input input_folder --output output_folder
   パッケージング。
 - [Windows ビルドガイド用のエージェントスキル](scripts/agent_skills/README.md):
   Windows のビルドガイドを AI エージェントに手順ごとに実行させるスキルの見本
-  （英語版と日本語版）。新規のセットアップにも更新にも使える。Windows では未実行。
+  （英語版と日本語版）。新規のセットアップにも更新にも使える。新規のセットアップと更新の
+  どちらも Windows で実行して確認した（2026-12-06）。
 
 ### ベンチマーク
 

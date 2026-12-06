@@ -41,6 +41,11 @@ of the guide), not of the skills.
 
 ## Status
 
-These skills match the guide of `0.13.0+modi`. Like the Windows guide itself at this base, they
-have not been run on Windows yet. An agent that follows them lists, in its final report, every
-place where a block of the guide failed or needed a change.
+These skills match the guide of `0.13.0+modi`. The Japanese skill was run on Windows for a new
+setup (2026-12-06, Windows 11, RTX 5080): `preflight.ps1` under Windows PowerShell 5.1 and
+PowerShell 7, then S2 to S8 in a fresh workspace, with no block of the guide changed and no
+disagreement between the skill and the guide. The update path ("updating from the previous
+base") was run on another Windows machine the same day. Not run yet: the fallback
+`build_vali.ps1` and the installs of S1. An agent that follows the
+skills lists, in its final report, every place where a block of the guide failed or needed a
+change.

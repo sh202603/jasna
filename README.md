@@ -265,8 +265,8 @@ jasna --input input_folder --output output_folder
   packaging.
 - [Agent skills for the Windows build guide](scripts/agent_skills/README.md):
   sample skills (English and Japanese) that make an AI coding agent run the
-  Windows guide step by step, for a new setup or an update. Not yet run on
-  Windows.
+  Windows guide step by step, for a new setup or an update. Both a new
+  setup and an update were run with them on Windows (2026-12-06).
 
 ### Benchmarks
 
