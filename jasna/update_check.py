@@ -24,7 +24,18 @@ def check_due(checked_at, now: float) -> bool:
 
 
 def is_newer(version: str, current: str) -> bool:
-    return tuple(map(int, version.split("."))) > tuple(map(int, current.split(".")))
+    # +modi: the fork's version carries a local suffix ("0.12.3+modi"); compare the release parts.
+    def release(text: str) -> tuple[int, ...]:
+        return tuple(map(int, text.split("+")[0].split(".")))
+
+    return release(version) > release(current)
+
+
+def is_fork_build(version: str = __version__) -> bool:
+    """+modi: a version with a local suffix ("0.13.0+modi") is a fork's build. Upstream's update files
+    are not made for it (``updater.update_applies`` never matches its version), so the command line
+    does not point to ``--update``; it is updated with git."""
+    return "+" in version
 
 
 def release_page_url(version: str) -> str:
@@ -53,6 +64,8 @@ def fetch_latest_release() -> str | None:
 
 def remembered_newer_release(settings: dict, current: str) -> str | None:
     """The newer release the last check found, without asking the service; None when the user turned the check off."""
+    if is_fork_build(current):  # +modi
+        return None
     latest = _remembered_release(settings)
     if settings.get(ENABLED_SETTING, True) and latest is not None and is_newer(latest, current):
         return latest

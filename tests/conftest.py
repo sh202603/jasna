@@ -4,16 +4,30 @@ import hashlib
 import os
 import sys
 import time
+import sys
 from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import logging
 
 import pytest
 
 _HAS_TENSORRT = find_spec("tensorrt") is not None
 
 if _HAS_TENSORRT and find_spec("tensorrt_libs") is not None:
-    import tensorrt_libs
+    import tensorrt_libs  # noqa: F401 — locks in tensorrt_libs nvinfer_10.dll before nvvfx
+
+    if sys.platform != "win32":
+        # On Linux importing the package does not dlopen the .so's, so the line
+        # above pins nothing. _preload_tensorrt_runtime() (upstream moved it to
+        # jasna.upscale.nvvfx_effects in v0.12.4) claims the global symbol scope for the pip
+        # libnvinfer before anything imports nvvfx — test_e2e's collection-time
+        # availability probe loads nvvfx's bundled (older) libnvinfer.so.10, which
+        # would otherwise win and break engine loading.
+        from jasna.upscale.nvvfx_effects import _preload_tensorrt_runtime
+
+        _preload_tensorrt_runtime()
 
 collect_ignore = [] if _HAS_TENSORRT else [
     "test_rtx_superres_restorer.py",
@@ -280,6 +294,17 @@ def show_window():
     return show
 
 
+@pytest.fixture(autouse=True)
+def _isolate_model_weights_dir(monkeypatch):
+    """Tests resolve model_weights CWD-relative (usually after chdir to tmp_path).
+
+    A machine-level JASNA_MODEL_WEIGHTS_DIR overrides that resolution, so tests
+    that write fake engine/weight files (e.g. engine preflight's 1-byte
+    placeholders) would clobber the user's real engines and checkpoints.
+    """
+    monkeypatch.delenv("JASNA_MODEL_WEIGHTS_DIR", raising=False)
+
+
 @pytest.fixture
 def hidpi(request):
     """Reproduce Windows display scaling on a platform whose DPI factor is always 1.
@@ -428,3 +453,12 @@ def cpu_gpu_memory(monkeypatch):
     """A pipeline on the CPU, which has no GPU memory for the job to sample."""
     monkeypatch.setattr("jasna.pipeline.device_used_bytes", lambda _device: 0)
     monkeypatch.setattr("jasna.pipeline.device_free_bytes", lambda _device: 0)
+
+
+@pytest.fixture(autouse=True)
+def _modi_restore_root_log_level():
+    """+modi: the framegen / offline entry points set the root log level; later tests still capture warnings."""
+    root = logging.getLogger()
+    level = root.level
+    yield
+    root.setLevel(level)

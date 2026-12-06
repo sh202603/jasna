@@ -31,6 +31,8 @@ def show_update_notice() -> None:
 
 def run_update() -> None:
     """--update: check now, download and stage the update, and start the helper that applies it after Jasna exits."""
+    if update_check.is_fork_build():  # +modi
+        sys.exit(f"Error: Jasna {__version__} is a fork build, which upstream's updates are not made for. Update it with git.")
     if not is_frozen():
         sys.exit("Error: Updates need a Jasna release build. Update a source install with git.")
     from jasna import updater
