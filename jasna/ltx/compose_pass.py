@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 import torch
 
@@ -24,8 +24,9 @@ from jasna.ltx.windows import Window, crossfade_weights
 from jasna.ltx.progress import StageBar
 from jasna.ltx.resume_files import LatentStore
 from jasna.ltx.spans import LtxSpan, check_cancel, segment_batches
-from jasna.ltx.super_res import LtxSuperRes, enlarged_windows, upscaled_crop
+from jasna.ltx.super_res import LtxSuperRes, upscaled_crop
 from jasna.ltx.vram_budget import DecodeBudget
+from jasna.ltx.window_restorer import kept_frames
 from jasna.vr_projection import RegionProjector
 
 DECODE_AHEAD = 2
@@ -130,7 +131,16 @@ class _SegmentComposer:
         ltx_windows = [w for w in windows if self._tracks[w.index].restorer == "ltx"]
         self._super_res = super_res
         self._projector = projector
-        self._upscaled = enlarged_windows(ltx_windows) if super_res is not None else set()
+        # +modi: with a deblur pass every LTX window is upscaled, not only the enlarged ones.
+        self._upscaled = super_res.windows_to_upscale(ltx_windows) if super_res is not None else set()
+        # +modi: a temporal restorer (``window_restorer.py``) takes a window whole, once.
+        self._whole = self._upscaled if getattr(super_res, "whole_windows", False) else set()
+        # +modi: such a restorer and the window decoder take turns on the GPU. Decoding the next
+        # window while one is restored put both peaks on the card at once (16 GB: out of memory
+        # with SwiftVR next to the conv decoder).
+        self._gpu_turn = threading.Lock() if self._whole else nullcontext()
+        # +modi: set by ``share_gpu_turn``: the decoder also hands its cached blocks back.
+        self._frees_after_decode = False
         self._pending = iter(windows)
         self._upcoming = next(self._pending, None)
         self._covering: list[Window] = []
@@ -154,13 +164,22 @@ class _SegmentComposer:
         self._decoding: dict[int, Future[tuple[torch.Tensor, torch.cuda.Event | None]]] = {}
         self._ahead = DECODE_AHEAD
 
+    def share_gpu_turn(self, turn) -> None:
+        """+modi: take turns on the GPU with a writer that upscales whole frames in a worker of
+        its own (``--upscale swiftvr`` / ``relayvsr``): no window decodes while the worker is at
+        its peak, and a decode leaves nothing in the allocator's cache, which the worker could
+        not use. Without this both peaks met on a 16 GB card and one of the two ran out of
+        memory."""
+        self._gpu_turn = turn
+        self._frees_after_decode = self._device.type == "cuda"
+
     def _decode(
         self, window: Window, latent: Future[torch.Tensor]
     ) -> tuple[torch.Tensor, torch.cuda.Event | None]:
         """The decoded window, and on CUDA an event its decode stream records after it: the decode
         thread starts the next window while the GPU still finishes this one."""
         latent = latent.result()
-        with torch.cuda.stream(self._stream), self._bar.window(window.canvas, window.frames):
+        with self._gpu_turn, torch.cuda.stream(self._stream), self._bar.window(window.canvas, window.frames):
             video = _decode_window(
                 self._decoder,
                 latent,
@@ -169,6 +188,11 @@ class _SegmentComposer:
                 self._budget,
                 self._device,
             )
+            if self._frees_after_decode:
+                if video.is_cuda:
+                    video = video.cpu()
+                torch.cuda.synchronize(self._device)
+                torch.cuda.empty_cache()
         return video, self._decoded_mark()
 
     def _decoded_mark(self) -> torch.cuda.Event | None:
@@ -182,7 +206,7 @@ class _SegmentComposer:
         """The worker's decode of ``window`` up to its result header (``_send_window_decode``), on
         the decode thread, so windows go out in start order."""
         latent = latent.result()
-        with self._bar.window(window.canvas, window.frames):
+        with self._gpu_turn, self._bar.window(window.canvas, window.frames):
             return _send_window_decode(self._decoder, latent, self._seed, window.canvas, self._budget)
 
     def _receive_decode(
@@ -232,6 +256,22 @@ class _SegmentComposer:
         self._decode_ahead()
         return video
 
+    def _through_window_restorer(self, window: Window, video: torch.Tensor) -> torch.Tensor:
+        """+modi: ``video`` at twice the side when a temporal restorer takes the window whole."""
+        if window.index not in self._whole:
+            return video
+        with self._gpu_turn:
+            if self._device.type == "cuda":
+                # The decodes before this turn left their blocks in the allocator's cache, which
+                # the restorer (a process of its own for SwiftVR) cannot use.
+                torch.cuda.synchronize(self._device)
+                torch.cuda.empty_cache()
+            if isinstance(self._decoder, WorkerDecoder):
+                self._decoder.release_cache()
+            return self._super_res.upscale_window(
+                video[: window.real_frames], kept_frames(self._weights[window.index])
+            )
+
     def _drop_window(self, index: int) -> None:
         del self._decoded[index]
 
@@ -250,7 +290,6 @@ class _SegmentComposer:
         for index in indices:
             self._decoded.pop(index, None)
             self._decoding.pop(index, None)
-
     def frame(self, frame: torch.Tensor) -> torch.Tensor:
         frame_idx = self._frame_idx
         if frame_idx == 0:
@@ -269,11 +308,13 @@ class _SegmentComposer:
         candidates = []
         for window in self._covering:
             if window.index not in self._decoded:
-                self._decoded[window.index] = self._decoded_window(window)
+                self._decoded[window.index] = self._through_window_restorer(window, self._decoded_window(window))
             local = frame_idx - window.start
             track = self._tracks[window.index]
             canvas, crop = self._decoded[window.index][local].to(self._device, non_blocking=True), window.crops[local]
-            if window.index in self._upscaled:
+            if window.index in self._whole:
+                crop = upscaled_crop(crop)
+            elif window.index in self._upscaled:
                 canvas, crop = self._super_res.upscale(canvas), upscaled_crop(crop)
             candidates.append(
                 Candidate(
@@ -331,6 +372,10 @@ def compose_span(
     try:
         with torch.cuda.stream(torch.cuda.Stream(device, priority=-1) if cuda else None):
             writer = span.open_writer()
+            gpu_turn = getattr(writer, "gpu_turn", None)  # +modi: a worker upscaler's
+            if gpu_turn is not None:
+                for composer in composers:
+                    composer.share_gpu_turn(gpu_turn)
             try:
                 with closing(BatchPrefetcher(span.frames(), device)) as frames:
                     for owner, batch, pts in segment_batches(iter(frames), span.segments, batch_size):
