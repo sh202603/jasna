@@ -109,17 +109,29 @@ restore options such as `--codec`, `--segments` or `--restoration-model-name`.
 
 | Option | Default | Notes |
 | ------ | ------- | ----- |
-| `--secondary-restoration` | `none` | `unet-4x` (NVIDIA or AMD), `tvai`, or `rtx-super-res` (NVIDIA). See [Models](models.md). |
+| `--secondary-restoration` | `none` | `unet-4x` (NVIDIA or AMD), `tvai`, or `rtx-super-res` (NVIDIA). See [Models](models.md). *(+modi)* also `swiftvr-inline` (SwiftVR, needs `--swiftvr-repo`) and `swiftvr-distill` (experimental: a small 2x model distilled from SwiftVR that runs inside the jasna process; needs `swiftvr-distill.pt` in `model_weights/`). See [swiftvr.md](swiftvr.md). On an LTX job, `rtx-super-res` sharpens every LTX window (not only the enlarged ones) with its deblur pass, `low` by default; see [changes_vs_upstream.md §3.3](changes_vs_upstream.md#33-sharpening-ltx-windows---secondary-restoration-rtx-super-res). With an LTX model and without `--ltx-auto-split`, `swiftvr-inline`, `swiftvr-distill` and `relayvsr` (RelayVSR, needs `--relayvsr-repo`; it exists for this use only) redraw each LTX window 2x in the compose pass. The `--relayvsr-*` options mean what they mean in [worker_upscale.md](worker_upscale.md#what-relayvsr-needs). See [changes_vs_upstream.md §3.4](changes_vs_upstream.md#34-secondary-restorers-that-redraw-ltx-windows-swiftvr-inline--swiftvr-distill--relayvsr). |
 | `--rtx-scale` | `4` | RTX Super Res upscale factor (`2` or `4`). LTX always uses `2`. |
 | `--rtx-quality` | `high` | `low`, `medium`, `high`, `ultra`. |
 | `--rtx-denoise` | `medium` | `none`, `low`, `medium`, `high`, `ultra`. |
-| `--rtx-deblur` | `none` | `none`, `low`, `medium`, `high`, `ultra`. |
+| `--rtx-deblur` | `none` | `none`, `low`, `medium`, `high`, `ultra`. *(+modi)* On LTX windows the deblur pass is what sharpens, so the default is `low` in an LTX job with `--secondary-restoration rtx-super-res`. |
+| `--rtx-strength` | `1.0` | *(+modi)* Strength of every RTX pass (upscale, denoise, deblur), `0.0`–`1.0`; lower blends toward the unprocessed picture. Needs `nvidia-vfx` 0.2.0.0+. |
+| `--rtx-highbitrate` | off | *(+modi)* Use the RTX upscale models tuned for clean, high-bitrate sources (`HIGHBITRATE_*`, no compression-artifact suppression). Opt-in; visually clean on the test clip, effect is source-dependent. |
 | `--tvai-ffmpeg-path` | Topaz default install path | Path to Topaz Video `ffmpeg.exe` (Windows only). |
 | `--tvai-model` | `iris-2` | e.g. `iris-2`, `prob-4`, `iris-3`. |
 | `--tvai-scale` | `4` | Output size is `256*scale`; `1` = no scale. |
 | `--tvai-args` | see `--help` | Extra `tvai_up` parameters. |
 | `--tvai-workers` | `2` | Parallel TVAI ffmpeg workers. |
 | `--tvai-denoise` | off | Remove noise before the Topaz model runs. Slower, uses more VRAM. |
+| `--swiftvr-repo` | — | *(+modi)* Path to your SwiftVR checkout. Required for `swiftvr-inline` and `--upscale swiftvr`. The fork [`sh202603/SwiftVR`](https://github.com/sh202603/SwiftVR) (branch `modi`, with `restore_clip()`) is required. |
+| `--swiftvr-python` | `<repo>/.venv/bin/python` | *(+modi)* Python of the SwiftVR venv (created by `uv sync`; on Linux its base Python must ship the dev headers). |
+| `--swiftvr-model-dir` | `<repo>/checkpoints` | *(+modi)* SwiftVR checkpoint directory. |
+| `--swiftvr-scale` | `4` | *(+modi)* Processing scale: `4` = model-native 1024px, `2` = 512px (faster, lower VRAM). Output resolution is unchanged. |
+| `--swiftvr-view-window` | `15` | *(+modi)* Smooth the position and scale of the crop view SwiftVR sees with a moving average over N frames (`0` disables). The primary crops follow the detection box and shift by a few px every frame, and SwiftVR redraws its detail on such shifts, which was the main cause of the scale 2 flicker. The primary restoration and the blend mask are unchanged. See [swiftvr.md](swiftvr.md#crop-view-smoothing---swiftvr-view-window). |
+| `--swiftvr-accel` | on | *(+modi)* FP8 DiT and torch.compile (`--no-swiftvr-accel` disables). Needs an RTX 40 series or newer GPU and a working Triton; unavailable parts are dropped at startup with a warning. See [swiftvr.md](swiftvr.md#acceleration---swiftvr-accel). |
+| `--swiftvr-distill-model` | `model_weights/swiftvr-distill.pt` | *(+modi)* Checkpoint for `swiftvr-distill`; a bare file name is looked up in `model_weights`. Not bundled: download it from [okatti/swiftvr-distill](https://huggingface.co/okatti/swiftvr-distill) (AGPL-3.0). |
+| `--swiftvr-distill-view-window` | `15` | *(+modi)* Crop view smoothing for `swiftvr-distill`, like `--swiftvr-view-window` (`0` disables). |
+| `--swiftvr-distill-strength` | `0.75` | *(+modi)* Scale of the detail the model adds to its bilinear 2x upscale (`0`–`2`; `0` = plain upscale, `1` = the model's output). Lower trades detail for less flicker. |
+| `--swiftvr-distill-stabilize` | `0` | *(+modi, experimental)* Blend the added detail over N frames on each side (`0`–`8`) where the inputs agree. On the test footage it only traded detail for flicker like a lower strength. |
 
 ## Upscale whole video
 
@@ -134,6 +146,9 @@ restore options such as `--codec`, `--segments` or `--restoration-model-name`.
 | `--upscale-dlss5-preset` | `m` | `default`, `j`, `k`, `l`, `m`: the DLSS upscaling model. |
 | `--upscale-dlss5-style` | `default` | `default`, `natural`, `cinematic`. |
 | `--upscale-dlss5-intensity` | `1.0` | How strongly DLSS 5 reworks lighting and surfaces, 0–2. |
+| `--upscale swiftvr` / `relayvsr` | — | *(+modi)* Runs SwiftVR or RelayVSR on whole frames. Needs `--swiftvr-repo` or `--relayvsr-repo`. Cannot be combined with `--secondary-restoration` or `--frame-generation`. The worker options (`--swiftvr-*`, `--relayvsr-*`) are the ones of the secondary restoration. See [worker_upscale.md](worker_upscale.md). |
+| `--upscale-swiftvr-tile` | `1.25` | *(+modi)* `--upscale swiftvr`: largest tile in megapixels after upscaling. Lower needs less VRAM and is slower. |
+| `--upscale-swiftvr-window` | `89` | *(+modi)* `--upscale swiftvr`: frames restored per call (33 or more). |
 
 ## SD 1.5 image restoration
 
@@ -171,10 +186,13 @@ continue an LTX job or a job with `--segments` from saved work. See [Pause and c
 | `--sharpen` | `0` | Sharpen the picture before encoding, from `0` (off) to `1` (strongest). Matches ffmpeg's `cas` filter, so no second pass is needed. See [Advanced processing](advanced_processing.md). |
 | `--deinterlace` | `off` | `fast` removes the comb lines of interlaced video while reading it; `double` also makes a frame of each field (smoother motion, twice the frames, about twice as long); `off` keeps them. Only interlaced videos are changed. Interlaced videos can't be restored in parts with `--segments`. See [Advanced processing](advanced_processing.md#interlaced-video). |
 | `--retarget-high-fps` | auto | 60 → 30 FPS (and 59.94 → 29.97) by keeping every second frame. `auto`: only with LTX; `on`: every model; `off`: keep the full rate. Other rates unchanged; audio stays in sync. With `--segments`, `auto` keeps the full rate and `on` is not allowed. Not with `--stream`. |
-| `--frame-generation` | `none` | `2x` doubles the frame rate for smoother motion with NVIDIA RTX Video Frame Generation. Needs an RTX 40-series or newer GPU. Audio and length stay the same. Not available with `--stream` or `--segments`. |
+| `--frame-generation` | `none` | `2x` doubles the frame rate for smoother motion with NVIDIA RTX Video Frame Generation. Needs an RTX 40-series or newer GPU. Audio and length stay the same. Not available with `--stream` or `--segments`. *(+modi)* `4x` too; the GPU requirement is the `rtx` backend's, `--frame-generation-backend rife` runs on every GPU. See [frame_generation.md](frame_generation.md). |
 | `--fmp4` | off | Play `.mp4`/`.mov` output while it is still being made; it also survives an interrupted job. Not available with `--stream` or `--segments`. See [Advanced processing](advanced_processing.md). |
 | `--segments` | — | Restore only these ranges of one video, in seconds or `mm:ss`, e.g. `10-25,01:10-01:30.5`. Cannot be combined with `--stream`, `--retarget-high-fps on`, `--fmp4`, `--frame-generation`, `--deinterlace double` or `--upscale`, or with image or folder input. See [Segments](segments.md). |
 | `--working-directory` | output dir | Where temporary files and saved progress are written. See [Segments](segments.md). |
+| `--frame-generation-backend` | `rtx` | *(+modi)* `rtx` (NVIDIA RTX Video Frame Generation via `nvidia-vfx` 0.2.0.0+, RTX 40 series or newer, no weights, ~10x faster) or `rife` (RIFE in PyTorch, any supported GPU, needs `rife.pth`). |
+| `--frame-generation-model-path` | `model_weights/rife.pth` | *(+modi)* Optional RIFE weights path (TorchScript `.pth` recommended). RIFE only. |
+| `--frame-generation-rtx-mode` | `medium` | *(+modi)* RTX Video Frame Generation quality mode, `low`/`medium`/`high`. `high` is ~6x slower than `medium` for a marginal gain. |
 
 ### Choosing a codec
 

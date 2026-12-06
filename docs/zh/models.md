@@ -194,6 +194,12 @@ UNet 4x 支持 NVIDIA 和兼容的 AMD 显卡。RTX Super Res 和 Topaz TVAI 需
 使用 LTX 时只能用 RTX Super Res，且只用于大马赛克。示例：
 `jasna --input input.mp4 --output output.mkv --restoration-model-name ltx --secondary-restoration rtx-super-res`
 
+*(+modi)* 本分支还为 BasicVSR++ 新增两种二级修复，均仅限 CLI：**SwiftVR**
+（`swiftvr-inline`，扩散模型需自行安装；[swiftvr.md](../en/swiftvr.md)）和进程内运行的
+小型 **SwiftVR distill**（`swiftvr-distill`，2x，无需 venv）。RTX Super Res 另有
+`--rtx-strength` 与 `--rtx-highbitrate` 两个可选项。使用 LTX 且不带 `--ltx-auto-split` 时，
+`swiftvr-inline`、`swiftvr-distill` 和 `relayvsr` 也可用于重绘各 LTX window。均见英文文档。
+
 ```bash
 jasna --input input.mp4 --output output.mkv --secondary-restoration unet-4x
 ```

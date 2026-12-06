@@ -7,7 +7,27 @@
 Jasna は動画と画像のモザイクを復元します。無料で、シンプルなアプリと
 コマンドラインがあり、GPU で動きます。
 
-<img width="1280" height="820" alt="Jasna main window" src="assets/jasna-main-window.png" />
+> ### ⚙️ これは Jasna の `+modi` フォークです
+>
+> ## ⚠️ パブリックソースのみで構築。LTX による復元は自前モデルでのみ可能です。
+>
+> **このフォークは Jasna のソースのうち公開されている部分だけで作られています。** 非公開のサブモジュール `jasna/protection`（ライセンス有効化と、暗号化された支援者モデルの復号）は**含まれていない**ため、**UNet 4x・SD 1.5 はこのビルドでは動かず、LTX は自前モデルか変換した公開重みでのみ動きます**。LTX の重みは暗号化（`.enc`）されて配布され、復号できるのは公式リリースだけです。リリース版の重みでは `--restoration-model-name ltx` と GUI の LTX モードはここでは失敗し、`--ltx-trial` は何も復元せず速度を測るだけです。リリース版の LTX 重みや支援者モデルが必要な場合は公式の [**Kruk2/jasna**](https://github.com/Kruk2/jasna) リリースを使ってください。一方、jasna の LTX 推論経路そのものは公開コードで、平文の safetensors を読み込めます。[docs/ja/ltx_lora_training.md](docs/ja/ltx_lora_training.md) は、公開の LTX-2.3 チェックポイントと、モザイク/原画ペアで学習した IC-LoRA から、その経路向けのモデルを作る手順です。それ以外（検出、BasicVSR++ 復元、RTX/TVAI の二次復元、区間エディター、VR180、ストリーミング、エクスポート後アクション）は通常どおり動作します。
+>
+> 上流 [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.0** をベースにした改変ビルドで、次を追加しています。
+>
+> - **BasicVSR++ 向けの二次復元**: **SwiftVR**（`--secondary-restoration swiftvr-inline`）と **SwiftVR distill**（`swiftvr-distill`）。どちらも CLI のみ。**RTX Super Res** の追加ノブ 2 つ（`--rtx-strength`、`--rtx-highbitrate`）。[docs/ja/swiftvr.md](docs/ja/swiftvr.md) を参照。
+> - **LTX の window の鮮明化**（LTX モデル + `--secondary-restoration rtx-super-res`）: LTX の compose 段で、LTX 自身のブレンドの前に、すべての window の canvas に RTX Super Res の deblur を掛けます。上流にも同じオプションがありますが、対象は拡大される window だけで、deblur は既定で掛かりません。このフォークは全 window を対象にし、deblur の既定を `low` にしています。このビルドが読める LTX 重み（平文の safetensors。暗号化されたリリースの重みは不可）でのみ使えます。[docs/ja/changes_vs_upstream.md §3.3](docs/ja/changes_vs_upstream.md#33-ltx-の-window-の鮮明化--secondary-restoration-rtx-super-res) を参照。
+> - **LTX の window を SwiftVR / RelayVSR で描き直す**（LTX モデル + `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr`、CLI のみ）: LTX の compose 段で各 window を 2 倍で描き直します。LTX の transformer が GPU から降りた後に走るので、SwiftVR 本体も RelayVSR も 16 GB のカードで 512 px の canvas に収まります。`--ltx-auto-split` とは併用できません。[docs/ja/changes_vs_upstream.md §3.4](docs/ja/changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr) を参照。
+> - **自前 LTX モデルの学習**（`scripts/ltx_lora_training/`）: 公開の LTX-2.3 チェックポイント（例: Sulphur-2-base）を jasna の LTX ファイル構成に変換し、Musubi Tuner の LTX-2 fork でモザイク/正解の window 対から IC-LoRA を学習します。これで LTX 経路がこのビルドの読めるモデルで動きます。モザイクは復元されますが、リリースのモデルより甘い仕上がりです。[docs/ja/ltx_lora_training.md](docs/ja/ltx_lora_training.md) を参照。
+> - **kukkiri の LTX 重み**（`scripts/ltx_lora_training/convert_kukkiri_ltx.py`）: [kukkiri](https://github.com/treehog2/kukkiri) が平文で公開しているモザイク復元用の LTX-2.5 重みを、LTX 経路が読めるモデルフォルダーに変換します（`--restoration-model-name ltx --restoration-model-path <フォルダー>`）。重みは jasna に含まれません。[docs/ja/ltx_kukkiri.md](docs/ja/ltx_kukkiri.md) を参照。
+> - **フレーム生成**: 上流の 2x に加えて `--frame-generation` 4x、RTX Video Frame Generation と並ぶ RIFE バックエンド、RTX の品質モード。[docs/ja/frame_generation.md](docs/ja/frame_generation.md) を参照。
+> - **SwiftVR / RelayVSR の全画面アップスケール**（`--upscale swiftvr` / `relayvsr`、CLI のみ）: 上流の upscaler と並べて使えます。上流の `--restoration-model-name none` と組み合わせれば、復元済みの動画にも掛けられます。[docs/ja/worker_upscale.md](docs/ja/worker_upscale.md) を参照。
+>
+> **`0.12.4+modi` から更新する方へ。** `0.13.0+modi` では、使う機会が減った機能と上流と重なる機能を外しました（SeedVR2、FlashVSR、SwiftVR のオフライン 3 段、`--ltx-crop-vsr`、torchcodec バックエンド、`--fp8-recon`、TensorRT-RTX フレーバー、A/B モデル比較、プレーヤーの復元チェックポイント選択、`jasna-postprocess`）。代わりの方法と、外した機能が必要な場合に `0.12.4+modi`（タグ `modi-v0124-final`）にとどまる方法は[変更点サマリの付録 C](docs/ja/changes_vs_upstream.md#付録-c-0124modi-からの統廃合)にあります。更新の手順はビルドガイドの 9 節です（[Linux](docs/ja/building_linux.md#9-0124modi-からの更新)、[Windows](docs/ja/building_windows.md#9-0124modi-からの更新)）。
+>
+> - **上流との変更点一覧:** [docs/ja/changes_vs_upstream.md](docs/ja/changes_vs_upstream.md)。層別に、各機能の状態付き。機能別のガイドは下の[`+modi` のガイド](#すべてのガイド)にあります。
+> - **ソースから実行します。** セットアップはビルドガイド（[Linux](docs/ja/building_linux.md)、[Windows](docs/ja/building_windows.md)）に従ってください。Windows 向けには `scripts/build_nuitka.py` で実験的なバンドルを作れます（[docs/ja/frozen_build.md](docs/ja/frozen_build.md)）。
+> - **ソース（このフォーク/ブランチ）:** [sh202603/jasna @ `modi`](https://github.com/sh202603/jasna/tree/modi)
 
 ## 目次
 
@@ -213,6 +233,27 @@ jasna --input input_folder --output output_folder
 - [CLI リファレンス](docs/ja/cli.md): すべてのコマンドラインオプション。
 - [ソースから実行](docs/en/development.md): 開発者向け（英語）。ソースからは
   無料の BasicVSR++ を使えます。有効化と支援者向けモデルには公式リリースが必要です。
+
+**`+modi` のガイド**（このフォークの機能。英語と日本語のみ）:
+
+- [上流との変更点](docs/ja/changes_vs_upstream.md): modi の全機能を層別に、
+  状態、組み合わせの可否、リベース履歴、`0.12.4+modi` から外した機能とともに。
+- [SwiftVR / SwiftVR distill](docs/ja/swiftvr.md) 二次復元: 外部の拡散モデル（CLI のみ）。
+- [自前 LTX モデルの学習](docs/ja/ltx_lora_training.md): 公開の LTX-2.3
+  チェックポイントを変換し、jasna の LTX 経路向けに IC-LoRA を学習する（Linux で検証）。
+- [kukkiri の LTX 重みを使う](docs/ja/ltx_kukkiri.md): 公開されているモザイク復元用の
+  LTX-2.5 重みを変換し、jasna の LTX 経路で動かす。
+- [フレーム生成](docs/ja/frame_generation.md): `--frame-generation` 2x/4x、RIFE と RTX の
+  バックエンド。
+- [SwiftVR / RelayVSR の全画面アップスケール](docs/ja/worker_upscale.md):
+  `--upscale swiftvr` / `relayvsr`。復元済みの動画にも掛けられる。
+- [Linux でのビルド](docs/ja/building_linux.md)、
+  [Windows でのビルド](docs/ja/building_windows.md)、
+  [Windows 向け凍結バンドル](docs/ja/frozen_build.md): ソースからのセットアップと
+  パッケージング。
+- [Windows ビルドガイド用のエージェントスキル](scripts/agent_skills/README.md):
+  Windows のビルドガイドを AI エージェントに手順ごとに実行させるスキルの見本
+  （英語版と日本語版）。新規のセットアップにも更新にも使える。Windows では未実行。
 
 ### ベンチマーク
 

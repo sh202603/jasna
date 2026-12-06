@@ -117,6 +117,21 @@ BasicVSR++ にできます。動画を右クリックすると、待機中のす
 - プレーヤーは LTX ではなく、常に BasicVSR++ を使います。
 - キューと**復元プレビュー**が動いていないときだけ使えます。
 
+## `+modi` で追加された設定
+
+このフォークは設定パネルにいくつかの項目を追加しています。それぞれに
+ツールチップがあり、[CLI リファレンス](cli.md)に対応するオプションがあります。
+
+- **Output** タブ: upstream の**フレーム生成**行に 4x を追加。バックエンド（Advanced
+  表示）、RTX モードと RIFE 重みのパス（Expert 表示。`--frame-generation-backend`、
+  `--frame-generation-rtx-mode`、`--frame-generation-model-path`、
+  [frame_generation.md](frame_generation.md)）。
+- **二次復元**: RTX Super Res の**強さ**スライダーと**高ビットレートモデル**
+  スイッチ（`--rtx-strength`、`--rtx-highbitrate`）。
+
+SwiftVR、SwiftVR distill、RelayVSR（二次復元と `--upscale`）は CLI 専用です。
+[changes_vs_upstream.md](changes_vs_upstream.md) をご覧ください。
+
 ## 画像を 1 枚ずつ処理
 
 静止画では、**画像**タブの**画像を対話的に処理**で

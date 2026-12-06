@@ -117,6 +117,21 @@ No output file is created.
 - The player always uses BasicVSR++, not LTX.
 - It works only when the queue and the **Restore preview** are not running.
 
+## Settings added by `+modi`
+
+This fork adds a few controls to the settings panel; each has a tooltip and a
+CLI counterpart in the [CLI reference](cli.md).
+
+- **Output** tab: upstream's **Frame Generation** row with 4x; the backend (Advanced
+  view), RTX mode and RIFE weights path (Expert view; `--frame-generation-backend`,
+  `--frame-generation-rtx-mode`, `--frame-generation-model-path`,
+  [frame_generation.md](frame_generation.md)).
+- **Secondary restoration**: the RTX Super Res **strength** slider and
+  **high-bitrate models** switch (`--rtx-strength`, `--rtx-highbitrate`).
+
+SwiftVR, SwiftVR distill and RelayVSR (as secondary restorers and under `--upscale`) are CLI only; see
+[changes_vs_upstream.md](changes_vs_upstream.md).
+
 ## Images, one by one
 
 For still images, **Process images interactively** (in the **Images** tab)

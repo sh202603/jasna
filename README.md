@@ -9,6 +9,28 @@
 Jasna restores mosaics in videos and images. It is free, has a simple app
 and a command line, and runs on your GPU.
 
+> ### ⚙️ This is the `+modi` fork of Jasna
+>
+> ## ⚠️ Built from the public source only. LTX restores video here only with a model of your own.
+>
+> **This fork contains only the public part of Jasna's source.** The private `jasna/protection` submodule (license activation and the decryption of the encrypted supporter models) is **not part of it**, so **UNet 4x and SD 1.5 do not work in this build, and LTX only with a model of your own or with converted public weights**. The LTX weights ship encrypted (`.enc`) and only the official release decrypts them: with the release weights `--restoration-model-name ltx` and the LTX modes of the GUI fail here, and `--ltx-trial` only measures speed without restoring anything. For the release LTX weights or the supporter models use the official [**Kruk2/jasna**](https://github.com/Kruk2/jasna) release. jasna's LTX inference path itself is public and loads plaintext safetensors: [docs/en/ltx_lora_training.md](docs/en/ltx_lora_training.md) builds a model for it from a public LTX-2.3 checkpoint and an IC-LoRA trained on mosaic/clean pairs. Everything else (detection, BasicVSR++ restoration, RTX/TVAI secondary restoration, the Segment Editor, VR180, streaming, post-export actions) works normally.
+>
+> A modified build on top of upstream [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.0**. It adds:
+>
+> - **Secondary restoration for BasicVSR++**: **SwiftVR** (`--secondary-restoration swiftvr-inline`) and **SwiftVR distill** (`swiftvr-distill`), both CLI only, and two extra **RTX Super Res** knobs (`--rtx-strength`, `--rtx-highbitrate`). See [docs/en/swiftvr.md](docs/en/swiftvr.md).
+> - **Sharpening of LTX windows** (`--secondary-restoration rtx-super-res` with an LTX model): the RTX Super Res deblur on every window canvas in LTX's compose pass, before LTX's own blending. Upstream has the option too, on the enlarged windows only and without deblur by default; this fork keeps every window and deblur `low`. Only usable with LTX weights this build can load (plaintext safetensors, not the encrypted release weights). See [docs/en/changes_vs_upstream.md §3.3](docs/en/changes_vs_upstream.md#33-sharpening-ltx-windows---secondary-restoration-rtx-super-res).
+> - **SwiftVR or RelayVSR on LTX windows** (`--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr` with an LTX model, CLI only): a x2 redraw of each window in LTX's compose pass. It runs after the LTX transformer has left the GPU, so the full SwiftVR model and RelayVSR fit a 16 GB card at the 512 px canvas. Not combinable with `--ltx-auto-split`. See [docs/en/changes_vs_upstream.md §3.4](docs/en/changes_vs_upstream.md#34-secondary-restorers-that-redraw-ltx-windows-swiftvr-inline--swiftvr-distill--relayvsr).
+> - **Training your own LTX model** (`scripts/ltx_lora_training/`): converts a public LTX-2.3 checkpoint (for example Sulphur-2-base) into jasna's LTX file layout and trains an IC-LoRA on mosaic/clean window pairs with the Musubi Tuner LTX-2 fork, so the LTX path runs on a model this build can load. It restores mosaics, softer than the release model. See [docs/en/ltx_lora_training.md](docs/en/ltx_lora_training.md).
+> - **kukkiri's LTX weights** (`scripts/ltx_lora_training/convert_kukkiri_ltx.py`): converts the LTX-2.5 weights for mosaic restoration that [kukkiri](https://github.com/treehog2/kukkiri) publishes as plaintext into a model folder the LTX path loads (`--restoration-model-name ltx --restoration-model-path <folder>`). The weights are not part of jasna. See [docs/en/ltx_kukkiri.md](docs/en/ltx_kukkiri.md).
+> - **Frame generation** beyond upstream's 2x: `--frame-generation` 4x, the RIFE backend next to RTX Video Frame Generation, and the RTX quality mode. See [docs/en/frame_generation.md](docs/en/frame_generation.md).
+> - **Whole-frame upscaling with SwiftVR or RelayVSR** (`--upscale swiftvr` / `relayvsr`, CLI only), next to upstream's upscalers. With upstream's `--restoration-model-name none` it also runs on an already-restored video. See [docs/en/worker_upscale.md](docs/en/worker_upscale.md).
+>
+> **Updating from `0.12.4+modi`?** `0.13.0+modi` removed features that were rarely used any more or that overlap with upstream: SeedVR2, FlashVSR, the offline SwiftVR mode, `--ltx-crop-vsr`, the torchcodec backend, `--fp8-recon`, the TensorRT-RTX flavor, A/B model comparison, the player's restoration checkpoint selector and `jasna-postprocess`. What replaces each of them, and how to stay on `0.12.4+modi` (tag `modi-v0124-final`) if you need one, is in [appendix C of the change summary](docs/en/changes_vs_upstream.md#appendix-c-consolidation-since-0124modi). The update steps are in section 9 of the build guides ([Linux](docs/en/building_linux.md#9-updating-from-0124modi), [Windows](docs/en/building_windows.md#9-updating-from-0124modi)).
+>
+> - **Full list of changes vs upstream:** [docs/en/changes_vs_upstream.md](docs/en/changes_vs_upstream.md), by layer, with the status of each feature; the per-feature guides are under [`+modi` guides](#all-guides) below.
+> - **Run from source.** Set this fork up with the build guides ([Linux](docs/en/building_linux.md), [Windows](docs/en/building_windows.md)); an experimental Windows bundle can be built with `scripts/build_nuitka.py` ([docs/en/frozen_build.md](docs/en/frozen_build.md)).
+> - **Source (this fork/branch):** [sh202603/jasna @ `modi`](https://github.com/sh202603/jasna/tree/modi)
+
 <img width="1280" height="820" alt="Jasna main window" src="assets/jasna-main-window.png" />
 
 ## Contents
@@ -221,6 +243,30 @@ jasna --input input_folder --output output_folder
 - [Running from source](docs/en/development.md): for developers. From source
   you can use the free BasicVSR++; activation and supporter models need the
   official release.
+
+**`+modi` guides** (features of this fork; English and Japanese only):
+
+- [Changes vs upstream](docs/en/changes_vs_upstream.md): every modi feature by
+  layer, its status, the compatibility matrix, the rebase history and the
+  features removed since `0.12.4+modi`.
+- [SwiftVR / SwiftVR distill](docs/en/swiftvr.md) secondary restoration:
+  external diffusion models (CLI only).
+- [Training your own LTX model](docs/en/ltx_lora_training.md): convert a public
+  LTX-2.3 checkpoint and train an IC-LoRA for jasna's LTX path (Linux verified).
+- [Using kukkiri's LTX weights](docs/en/ltx_kukkiri.md): convert the published
+  LTX-2.5 weights for mosaic restoration and run them on jasna's LTX path.
+- [Frame generation](docs/en/frame_generation.md): `--frame-generation` 2x/4x, the RIFE and
+  RTX backends.
+- [Whole-frame upscaling with SwiftVR / RelayVSR](docs/en/worker_upscale.md):
+  `--upscale swiftvr` / `relayvsr`, also on an already-restored video.
+- [Building on Linux](docs/en/building_linux.md),
+  [Building on Windows](docs/en/building_windows.md),
+  [Frozen Windows bundle](docs/en/frozen_build.md): from-source setup and
+  packaging.
+- [Agent skills for the Windows build guide](scripts/agent_skills/README.md):
+  sample skills (English and Japanese) that make an AI coding agent run the
+  Windows guide step by step, for a new setup or an update. Not yet run on
+  Windows.
 
 ### Benchmarks
 

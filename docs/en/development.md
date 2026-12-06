@@ -9,6 +9,12 @@ models require the official release. LTX trial mode uses random weights and
 does not restore videos. A missing private module disables activation; errors
 inside an installed module still report a failure.
 
+**`+modi` fork.** The from-source setup of this fork, including the optional
+VALI fork wheel, the RIFE weights and the external venvs of SwiftVR and
+RelayVSR, is written up step by step in [building_linux.md](building_linux.md)
+and [building_windows.md](building_windows.md). The modi features and their
+status are listed in [changes_vs_upstream.md](changes_vs_upstream.md).
+
 ## LTX model versions
 
 Each app release pins its model branch and expected file hashes in
