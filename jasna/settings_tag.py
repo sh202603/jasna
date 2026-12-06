@@ -53,6 +53,15 @@ def _upscale_settings(config: SessionConfig) -> dict[str, object] | None:
         settings.update(
             quality=config.upscale_rtx_quality, denoise=config.upscale_rtx_denoise, deblur=config.upscale_rtx_deblur
         )
+    if config.upscale_model == "swiftvr":  # +modi
+        settings.update(
+            accel=config.swiftvr_accel, tile=config.upscale_swiftvr_tile, window=config.upscale_swiftvr_window
+        )
+    if config.upscale_model == "relayvsr":  # +modi
+        settings.update(
+            window_size=config.relayvsr_window_size, wan_weights=config.relayvsr_wan_weights,
+            kv_cache=config.relayvsr_kv_cache, kv_cache_dtype=config.relayvsr_kv_cache_dtype,
+        )
     if config.upscale_model == "dlss5":
         settings.update(
             preset=config.upscale_dlss5_preset, style=config.upscale_dlss5_style,
@@ -91,10 +100,13 @@ def job_settings(
     ltx_large_canvas: bool | None,
     frame_rate: FrameRateRetarget,
     deinterlace: DeinterlaceName,
+    ltx_weights_source: str | None = None,
 ) -> dict[str, object]:
     """Everything that shapes the restored picture, except the encoder options, which
     ``settings_comment`` adds. ``segments`` carry their resolved restorations;
-    ``ltx_large_canvas``, ``frame_rate`` and ``deinterlace`` are what the run did, not the request."""
+    ``ltx_large_canvas``, ``frame_rate`` and ``deinterlace`` are what the run did, not the request.
+    ``ltx_weights_source`` (+modi) is what a converted transformer was made from; it replaces
+    ``weights_release``, which names upstream's release and would be false for such a file."""
     settings: dict[str, object] = {"jasna": __version__, "schema": SETTINGS_TAG_SCHEMA}
     if models == {"none"}:
         settings["restoration"] = "none"
@@ -126,7 +138,11 @@ def job_settings(
         vae_encoder, vae_decoder = resolved_vaes(config.ltx_model, config.ltx_vae_encoder, config.ltx_vae_decoder)
         ltx: dict[str, object] = {
             "weights": ltx_weights,
-            "weights_release": LTX_MODEL_BRANCH,
+            **(
+                {"weights_release": LTX_MODEL_BRANCH}
+                if ltx_weights_source is None
+                else {"weights_source": ltx_weights_source}
+            ),
             "vae_encoder": vae_encoder,
             "vae_decoder": vae_decoder,
             "window_hop": config.ltx_window_hop,
@@ -155,6 +171,7 @@ def job_settings(
         "retarget_high_fps": frame_rate.active,
         "frame_generation": config.frame_generation,
         "upscale": _upscale_settings(config),
+        **({"frame_generation_backend": config.frame_generation_backend} if config.frame_generation != "none" else {}),
     }
     return settings
 

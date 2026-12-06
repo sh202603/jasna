@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Hashable, Mapping
 
 from jasna.gui.models import AppSettings
 from jasna.gui.queues import CommandWorker
-from jasna.session_config import SessionConfig, ltx_unsupported_options
+from jasna.session_config import LTX_SHARPEN_RTX_DEBLUR, SessionConfig, ltx_unsupported_options
 from jasna.session_factory import ImageSession, RestorationSession
 
 if TYPE_CHECKING:
@@ -58,13 +58,22 @@ def restorer_session_key(settings: AppSettings) -> tuple:
             settings.rtx_quality,
             settings.rtx_denoise,
             settings.rtx_deblur,
+            settings.rtx_strength,
+            settings.rtx_highbitrate,
         )
     return key
 
 
+def _rtx_deblur(settings: AppSettings, model_name: str, secondary_restoration: str) -> str:
+    """+modi: an LTX job's RTX Super Res sharpens with deblur low when the setting is none, as
+    the CLI default does (the GUI setting is always explicit, so none cannot mean "default")."""
+    deblur = settings.rtx_deblur.lower()
+    if model_name == "ltx" and secondary_restoration == "rtx-super-res" and deblur == "none":
+        return LTX_SHARPEN_RTX_DEBLUR
+    return deblur
+
+
 GUI_DEVICE = "cuda:0"
-
-
 def video_session_config(
     settings: AppSettings,
     *,
@@ -128,7 +137,9 @@ def video_session_config(
         rtx_scale=int(settings.rtx_scale),
         rtx_quality=settings.rtx_quality.lower(),
         rtx_denoise=settings.rtx_denoise.lower(),
-        rtx_deblur=settings.rtx_deblur.lower(),
+        rtx_deblur=_rtx_deblur(settings, settings.restoration_model, secondary_restoration),
+        rtx_strength=float(settings.rtx_strength),
+        rtx_highbitrate=bool(settings.rtx_highbitrate),
         vr_mode=settings.vr_mode,
         vr_projection=settings.vr_projection,
         codec=codec,
@@ -138,6 +149,9 @@ def video_session_config(
         sharpen_strength=float(settings.sharpen_strength),
         retarget_high_fps=settings.retarget_high_fps,
         frame_generation=settings.frame_generation,
+        frame_generation_backend=settings.frame_generation_backend,
+        frame_generation_rtx_mode=settings.frame_generation_rtx_mode,
+        frame_generation_model_path=settings.frame_generation_model_path,
         upscale_model=settings.upscale_model,
         upscale_height=int(settings.upscale_height),
         upscale_strength=float(settings.upscale_strength),

@@ -368,7 +368,7 @@ def test_frame_generation_doubles_the_frames_and_rate_before_the_encoder():
     with patch("jasna.frame_generation.RtxFrameGeneration", return_value=generator):
         _, encoder_cls, encoder = _run(_pipeline(frame_generation="2x"), frames=torch.zeros((2, 3, 8, 8), dtype=torch.uint8))
 
-    assert encoder_cls.call_args.kwargs["frame_generation"] is True
+    assert encoder_cls.call_args.kwargs["frame_generation"] == 2  # +modi: the multiplier
     assert [call.args[1] for call in encoder.encode.call_args_list] == [0, 1, 2, 3]
     assert generator.calls == 1 and generator.closed
 
@@ -427,7 +427,7 @@ def test_a_job_runs_on_the_metadata_its_plan_probed_without_probing_again():
 def test_ltx_loads_frame_generation_only_when_compose_opens_the_writer(tmp_path):
     from jasna.frame_generation import FrameGenerationWriter
 
-    pipeline = _pipeline(frame_generation="2x", restoration_model_name="ltx", ltx_files=MagicMock(transformer_name="t"))
+    pipeline = _pipeline(frame_generation="2x", restoration_model_name="ltx", ltx_files=MagicMock(transformer_name="t", transformer_source=None))
     pipeline.resume = MagicMock(directory=tmp_path)
     pipeline.configure_vr(_fake_metadata())
     with (

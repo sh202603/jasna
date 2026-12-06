@@ -180,7 +180,7 @@ RESTORATION_MODEL_NEEDED = "needs --restoration-model-name basicvsrpp or an LTX 
         (["--segments", "10-20", "--fmp4"], (), "--fmp4 cannot be combined with --segments"),
         (["--stream", "--frame-generation", "2x"], (), "--frame-generation is only supported for offline exports"),
         (["--segments", "10-20", "--frame-generation", "2x"], (), "--frame-generation cannot be combined with --segments"),
-        (["--frame-generation", "4x"], (), "argument --frame-generation: invalid choice"),
+        (["--frame-generation", "3x"], (), "argument --frame-generation: invalid choice"),  # +modi: 4x is a choice
         (["--stream", "--upscale", "span"], (), "--upscale is only supported for offline exports"),
         (["--segments", "10-20", "--upscale", "rtx-super-res"], (), "--upscale cannot be combined with --segments"),
         (["--upscale", "span", "--upscale-height", "1081"], (), "Upscale height must be an even number from 480 to 4320"),

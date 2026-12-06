@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, get_args
 
+from jasna import cli_modi  # +modi: the fork's options
 from jasna.cli_activation import run_activation_options
 from jasna.cli_downloads import ensure_dlss5_runtime, ensure_ltx_model
 from jasna.cli_parser import (
@@ -118,7 +119,6 @@ def _session_config_from_args(
         rtx_scale=int(args.rtx_scale),
         rtx_quality=str(args.rtx_quality).lower(),
         rtx_denoise=str(args.rtx_denoise).lower(),
-        rtx_deblur=str(args.rtx_deblur).lower(),
         vr_mode=str(args.vr_mode),
         vr_projection="auto",
         codec=codec,
@@ -140,6 +140,7 @@ def _session_config_from_args(
         fmp4=bool(args.fmp4),
         disable_progress=bool(args.no_progress),
         working_dir=Path(args.working_directory) if args.working_directory else None,
+        **cli_modi.session_config_fields(args, CLI_RESTORATION_MODELS),  # +modi (rtx_deblur included)
     )
 
 
@@ -582,6 +583,8 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
                 parser.error(f"{model_option} does not support --secondary-restoration {args.secondary_restoration}")
             if "denoise_strength" in unsupported:
                 parser.error(f"{model_option} supports --denoise only with --ltx-auto-split")
+            cli_modi.check_ltx_rtx_scale(parser, args, CLI_RESTORATION_MODELS, model_option)  # +modi
+            cli_modi.check_ltx_window_restorer(parser, args, model_option, routing=routing)  # +modi
         _reject_options_of_other_restoration_backend(parser, args, restoration_backend, routing=routing)
 
     return _CliPaths(input_video, output_video, lut_arg or None, input_is_image, input_is_dir)
@@ -738,7 +741,8 @@ def _main() -> None:
 
     _configure_runtime(args)
     _check_system(args)
-    if args.frame_generation != "none" and not paths.input_is_image:
+    # +modi: only the RTX backend needs an RTX 40 series GPU; RIFE runs on every GPU.
+    if args.frame_generation != "none" and args.frame_generation_backend == "rtx" and not paths.input_is_image:
         from jasna.accelerator import supports_frame_generation
         from jasna.session_factory import FRAME_GENERATION_NEEDS_RTX_40
 
@@ -776,6 +780,7 @@ def _main() -> None:
     )
     if restoration_backend == "basicvsrpp" and not restoration_model_path.exists():
         parser.error(f"restoration model not found: {restoration_model_path}")
+    cli_modi.check_job_options(args, restoration_backend=restoration_backend)  # +modi
 
     codec = DEFAULT_CODEC if args.codec is None else args.codec
     from jasna.accelerator import device_context

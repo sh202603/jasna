@@ -27,8 +27,15 @@ LTX_AUTO_DEFAULT_PERCENT = 10
 # the crossfade after a window's unfused lead frames.
 LTX_OVERLAP_CHOICES = (17, 25, 33, 41, 49)
 LTX_DEFAULT_OVERLAP = 17
-SecondaryRestorationName = Literal["none", "unet-4x", "tvai", "rtx-super-res"]
-LTX_SECONDARY_RESTORATIONS: tuple[SecondaryRestorationName, ...] = ("none", "rtx-super-res")
+SecondaryRestorationName = Literal[
+    "none", "unet-4x", "tvai", "rtx-super-res",
+    "swiftvr-inline", "swiftvr-distill",  # +modi
+    "relayvsr",  # +modi: LTX windows only (``LTX_WINDOW_RESTORERS``)
+]
+# +modi: the temporal x2 restorers an LTX job's compose pass runs on whole windows
+# (``jasna/ltx/window_restorer.py``); not with ``--ltx-auto-split``, whose BasicVSR++ would share the GPU with them.
+LTX_WINDOW_RESTORERS: tuple[SecondaryRestorationName, ...] = ("swiftvr-inline", "swiftvr-distill", "relayvsr")
+LTX_SECONDARY_RESTORATIONS: tuple[SecondaryRestorationName, ...] = ("none", "rtx-super-res", *LTX_WINDOW_RESTORERS)
 """What LTX restoration supports; the small mosaics it routes to BasicVSR++ get none."""
 
 DenoiseStrengthName = Literal["none", "low", "medium", "high"]
@@ -50,7 +57,8 @@ DeinterlaceName = Literal["off", "fast", "double"]
 rate, "double" makes a frame of each field, at twice the rate); progressive sources are never
 touched."""
 DEFAULT_DEINTERLACE: DeinterlaceName = "off"
-FrameGenerationName = Literal["none", "2x"]
+FrameGenerationName = Literal["none", "2x", "4x"]
+FrameGenerationBackendName = Literal["rife", "rtx"]
 RetargetHighFpsName = Literal["auto", "on", "off"]
 """Whether 60/59.94 fps sources are restored at 30/29.97 fps; "auto" does it for LTX only, which
 takes about twice as long per frame as BasicVSR++."""
@@ -67,12 +75,18 @@ UPSCALE_HEIGHTS = (1080, 1440, 2160)
 UPSCALE_MIN_HEIGHT = 480
 # 8K: 16:9 at this height is 7680 px wide, near the 8192 px GPU HEVC/AV1 limit.
 UPSCALE_MAX_HEIGHT = 4320
+# +modi: the whole-frame upscalers that run in a worker of their own venv (``jasna/upscale/swiftvr.py``,
+# ``jasna/upscale/relayvsr.py``). ``SessionConfig.upscale_model`` takes them next to
+# ``UpscaleModelName``; the CLI offers them, the GUI does not.
+WORKER_UPSCALE_MODELS = ("swiftvr", "relayvsr")
+UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS = 1.25
+UPSCALE_SWIFTVR_DEFAULT_WINDOW = 89
+UPSCALE_SWIFTVR_WINDOW_OVERLAP = 16
 
 
 def is_valid_upscale_height(height: int) -> bool:
     """Even, for 4:2:0 chroma, and within ``UPSCALE_MIN_HEIGHT``..``UPSCALE_MAX_HEIGHT``."""
     return UPSCALE_MIN_HEIGHT <= height <= UPSCALE_MAX_HEIGHT and height % 2 == 0
-
 
 # Option defaults shared by the CLI (``jasna.cli_parser.build_parser``) and the GUI (``AppSettings``).
 DEFAULT_DETECTION_MODEL_NAME = "rfdetr-v6"
@@ -103,6 +117,11 @@ SD15_DEFAULT_STEPS = 25
 SD15_DEFAULT_STRENGTH = 0.6
 SD15_DEFAULT_SEED = 0
 SD15_DEFAULT_VARIANTS = 1
+# +modi: an LTX job's own compose pass (``--secondary-restoration rtx-super-res``) sharpens
+# the raw VAE canvas with the RTX deblur pass (the x2 upscale alone adds nothing that survives
+# the downscale back to the crop): medium overshot the release model's texture by a third and
+# looked too sharp, low matches it.
+LTX_SHARPEN_RTX_DEBLUR = "low"
 
 
 @dataclass(frozen=True)
@@ -168,6 +187,40 @@ class SessionConfig:
     tvai_denoise: bool
     decode_backend: DecodeBackendName
     deinterlace: DeinterlaceName
+    # RTX Super Res extras (nvidia-vfx >= 0.2.0.0): effect strength for every
+    # RTX pass and the HIGHBITRATE_* (clean-source) upscale model family.
+    rtx_strength: float = 1.0
+    rtx_highbitrate: bool = False
+    # +modi: frame generation beyond upstream's 2x RTX: the backend (rtx = RTX Video Frame
+    # Generation, Ada and newer; rife = RIFE in PyTorch, every GPU), the RTX quality mode and
+    # the optional RIFE weights (empty = model_weights/rife.pth).
+    frame_generation_backend: FrameGenerationBackendName = "rtx"
+    frame_generation_rtx_mode: str = "medium"
+    frame_generation_model_path: str = ""
+    swiftvr_repo: str = ""
+    swiftvr_python: str = ""
+    swiftvr_model_dir: str = ""
+    swiftvr_scale: int = 4
+    swiftvr_accel: bool = True
+    swiftvr_view_window: int = 15
+    swiftvr_log_level: str = "error"
+    # SwiftVR distillation student (experimental): an external checkpoint path.
+    swiftvr_distill_model: str = ""
+    swiftvr_distill_view_window: int = 15
+    swiftvr_distill_strength: float = 0.75
+    swiftvr_distill_stabilize: int = 0
+    # RelayVSR on LTX windows (secondary_restoration "relayvsr"): an external checkout and venv.
+    relayvsr_repo: str = ""
+    relayvsr_python: str = ""
+    relayvsr_weights_dir: str = ""
+    relayvsr_window_size: int = 16
+    relayvsr_wan_weights: str = "fp8"
+    relayvsr_kv_cache: str = "auto"
+    relayvsr_kv_cache_dtype: str = "native"
+    # +modi: ``upscale_model`` "swiftvr" (the worker options are the ``swiftvr_*`` and
+    # ``relayvsr_*`` fields above, which no secondary restoration uses in such a job).
+    upscale_swiftvr_tile: float = UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS
+    upscale_swiftvr_window: int = UPSCALE_SWIFTVR_DEFAULT_WINDOW
 
     def model_path(self, name: RestorationModelName) -> Path:
         """``restoration_model_path`` belongs to the job's model; another model loads from its
@@ -221,6 +274,14 @@ class SessionConfig:
             )
         if not 0.0 <= self.upscale_strength <= 1.0:
             raise ValueError("Upscale strength must be in [0, 1]")
+        if self.upscale_model in WORKER_UPSCALE_MODELS:  # +modi
+            if self.secondary_restoration != "none":
+                raise ValueError(
+                    f"--upscale {self.upscale_model} cannot be combined with --secondary-restoration "
+                    f"{self.secondary_restoration}"
+                )
+            if self.frame_generation != "none":
+                raise ValueError(f"--upscale {self.upscale_model} cannot be combined with --frame-generation")
         if not 0.0 <= self.upscale_dlss5_intensity <= 2.0:
             raise ValueError("DLSS 5 intensity must be in [0, 2]")
 

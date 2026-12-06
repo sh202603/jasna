@@ -35,6 +35,12 @@ def ensure_ltx_model(config: SessionConfig, segments) -> None:
     )
     if not missing:
         return
+    # +modi: a folder converted for Jasna 0.12 only lacks the files v0.13.0 renamed.
+    from jasna.cli_modi import ltx_previous_names_hint
+
+    hint = ltx_previous_names_hint(config, directory, missing)
+    if hint is not None:
+        sys.exit(f"Error: {hint}")
     from jasna.license_api import ltx_driver_mismatch, require_protection
 
     require_protection()

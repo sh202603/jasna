@@ -237,6 +237,8 @@ class AppSettings:
     upscale_dlss5_preset: str = UPSCALE_DLSS5_DEFAULT_PRESET
     upscale_dlss5_style: str = UPSCALE_DLSS5_DEFAULT_STYLE
     upscale_dlss5_intensity: float = UPSCALE_DLSS5_DEFAULT_INTENSITY
+    rtx_strength: float = 1.0  # 0.0-1.0, applies to every RTX pass (nvidia-vfx >= 0.2.0.0)
+    rtx_highbitrate: bool = False  # HIGHBITRATE_* clean-source upscale models
     
     # Detection
     detection_model: str = DEFAULT_DETECTION_MODEL_NAME  # RF-DETR, Lada YOLO, or ZeLeFans VR YOLO registry name
@@ -261,7 +263,12 @@ class AppSettings:
     sharpen_strength: float = 0.0
     lut_path: str = ""
     retarget_high_fps: str = DEFAULT_RETARGET_HIGH_FPS  # auto, on, off
-    frame_generation: str = "none"  # none, 2x
+    frame_generation: str = "none"  # none, 2x, 4x (+modi: 4x)
+    # +modi: the frame generation backend (rtx: RTX Video Frame Generation, Ada or newer; rife: RIFE
+    # in PyTorch, every GPU), the RTX quality mode and optional RIFE weights (empty = model_weights/rife.pth)
+    frame_generation_backend: str = "rtx"  # rtx, rife
+    frame_generation_rtx_mode: str = "medium"  # low, medium, high (rtx backend only)
+    frame_generation_model_path: str = ""
     fmp4: bool = False
 
     # Post-export action
@@ -334,6 +341,25 @@ def _migrate_preset_dict(preset_dict: dict) -> dict:
         migrated["retarget_high_fps"] = "on" if migrated["retarget_high_fps"] else DEFAULT_RETARGET_HIGH_FPS
     if preset_dict.get("ltx_less_overlap") is False and "ltx_overlap" not in migrated:
         migrated["ltx_overlap"] = _OLD_FULL_LTX_OVERLAP
+    # +modi: presets saved before the v0.12.2 base kept frame generation in modi's own keys
+    # (frame_gen Off/2x/4x, frame_gen_backend, frame_gen_rtx_mode, frame_gen_model_path).
+    old_frame_gen = preset_dict.get("frame_gen")
+    if old_frame_gen is not None and "frame_generation" not in migrated:
+        value = str(old_frame_gen).lower()
+        migrated["frame_generation"] = "none" if value in ("", "off", "none") else value
+    for old_key, new_key in (
+        ("frame_gen_backend", "frame_generation_backend"),
+        ("frame_gen_rtx_mode", "frame_generation_rtx_mode"),
+    ):
+        if old_key in preset_dict and new_key not in migrated:
+            migrated[new_key] = str(preset_dict[old_key]).lower()
+    if "frame_gen_model_path" in preset_dict and "frame_generation_model_path" not in migrated:
+        migrated["frame_generation_model_path"] = str(preset_dict["frame_gen_model_path"])
+    # Presets saved by modi before v0.11 kept the player's BasicVSR++ checkpoint stem (a choice
+    # the fork no longer has) in "restoration_model", the name upstream now uses for the model.
+    model = migrated.get("restoration_model")
+    if model is not None and model not in ("basicvsrpp", "ltx", "none"):
+        migrated["restoration_model"] = "basicvsrpp"
     return migrated
 
 

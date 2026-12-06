@@ -140,17 +140,19 @@ def test_settings_round_trip_through_panel(panel_factory, settings) -> None:
 
 
 def test_frame_generation_is_off_and_locked_on_a_gpu_without_it(panel_factory) -> None:
+    # +modi: without an RTX 40-series GPU only the RIFE backend is offered; frame generation stays on.
     panel = panel_factory()
-    _apply(panel, replace(AppSettings(), frame_generation="2x"))
+    _apply(panel, replace(AppSettings(), frame_generation="2x", frame_generation_backend="rtx"))
 
     panel.set_gpu_support(vendor=AcceleratorVendor.NVIDIA, blackwell=False, frame_generation=False)
 
-    assert panel.get_settings().frame_generation == "none"
-    assert _widget(panel, "frame_generation").cget("state") == "disabled"
-    _apply(panel, replace(AppSettings(), frame_generation="2x"))
-    assert panel.get_settings().frame_generation == "none"
+    assert panel.get_settings().frame_generation == "2x"
+    assert panel.get_settings().frame_generation_backend == "rife"
+    assert _widget(panel, "frame_generation_backend").cget("values") == ["RIFE"]
+    _apply(panel, replace(AppSettings(), frame_generation="2x", frame_generation_backend="rtx"))
+    assert panel.get_settings().frame_generation_backend == "rife"
     panel.set_gpu_support(vendor=AcceleratorVendor.NVIDIA, blackwell=False, frame_generation=True)
-    assert _widget(panel, "frame_generation").cget("state") == "normal"
+    assert _widget(panel, "frame_generation_backend").cget("values") == ["RTX", "RIFE"]
 
 
 @pytest.mark.parametrize(
@@ -826,7 +828,8 @@ def test_the_gpus_detection_batch_size_does_not_mark_the_preset_modified(panel_f
     assert _preset_label(panel) == "🔒 Default"
 
 
-@pytest.mark.parametrize("key", ["frame_generation", "ltx_auto_split_percent", "image_restore_download_btn"])
+# +modi: "frame_generation" is not in the list; without RTX frame generation the RIFE backend keeps it usable.
+@pytest.mark.parametrize("key", ["ltx_auto_split_percent", "image_restore_download_btn"])
 def test_finishing_a_run_keeps_locked_settings_locked(panel_factory, monkeypatch, key) -> None:
     monkeypatch.setattr("jasna.restorer.sd15_download.bundle_present", lambda _directory: True)
     panel = panel_factory()
