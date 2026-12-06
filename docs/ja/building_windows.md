@@ -18,7 +18,7 @@ Windows で Jasna のセットアップを行い、**ソースから実行**す�
 
 人が上から順に読んでも、AI エージェントに手順ごとの実行と確認を任せても進められるように、次の規約で書いています。
 
-- **手順は S1〜S8 の 8 つ**で、下の表の順に実行します。各手順は「コマンド」と「合格の確認」の組です。確認のコマンドが期待どおりの出力にならないうちは、次の手順へ進みません。失敗したら[トラブルシューティング](#トラブルシューティング)の該当する項目（T1〜T15）を見ます。
+- **手順は S1〜S8 の 8 つ**で、下の表の順に実行します。各手順は「コマンド」と「合格の確認」の組です。確認のコマンドが期待どおりの出力にならないうちは、次の手順へ進みません。失敗したら[トラブルシューティング](#トラブルシューティング)の該当する項目（T1〜T16）を見ます。
 - **コードブロックは 1 つずつ単独で実行できます**（PowerShell 7 以降）。各ブロックは先頭で `$Workspace` を定義し直し（環境変数 `WORKSPACE` が無ければ `C:\jasna-dev`）、`Set-Location` してから始まります。venv は activate せず、`.venv\Scripts\python.exe` と `uv pip --python` を明示します。前のブロックのセッションの状態には頼りません。
 - **変数は 2 つだけ**です。環境変数 `WORKSPACE`（作業ルート。既定 `C:\jasna-dev`。短い ASCII のパスにする）と `CUDA_PATH`（CUDA Toolkit の場所。インストーラーが設定する）。
 - **手順は繰り返し実行できます**（すでに済んでいれば何も変えない）。例外は表の備考に書きます。
@@ -42,7 +42,7 @@ AI エージェントに任せるときの注意:
 - **GPU を使う手順（S7 の一部と S8）は同時に 2 つ走らせません。**
 - **出力の動画が正しく復元されているかの目視は人が行います。** このガイドの確認はフレーム数と終了コードまでです。
 - コンソールのコードページが cp932 の環境では、サブプロセスの出力を読む処理のために `$env:PYTHONUTF8 = "1"` を設定しておくと安全です。
-- オプションの機能（6.1〜6.4 節）は S1〜S8 が合格してから足します。
+- オプションの機能（6.1〜6.5 節）は S1〜S8 が合格してから足します。
 - このガイドをエージェントに実行させるためのスキルの見本が `scripts\agent_skills\` にあります（[README](../../scripts/agent_skills/README.md)）。ガイドのブロックをエージェントのシェルから実行する方法、人に確認を取る箇所、報告の書式を定めたものです。
 
 ---
@@ -299,7 +299,7 @@ Set-Location "$Workspace\jasna"
 Get-Item model_weights\lada_mosaic_restoration_model_generic_v1.2.pth, model_weights\rfdetr-v6.onnx, assets\test_clip1_1080p.mp4
 ```
 
-以下の 6.1〜6.4 節は任意の機能です。S1〜S8 が合格してから足します。
+以下の 6.1〜6.5 節は任意の機能です。S1〜S8 が合格してから足します。
 
 ### 6.1 オプション: RIFE フレーム補間モデル（`--frame-generation` 用）
 
@@ -329,6 +329,33 @@ RelayVSR は 2 か所で使えます。`--upscale relayvsr`（全画面アップ
 ### 6.4 オプション: kukkiri の LTX 重み
 
 [kukkiri](https://github.com/treehog2/kukkiri) が平文の safetensors で公開しているモザイク復元用の LTX-2.5 重み（`kiyo-ltx-v1`）は、同梱のスクリプト `scripts\ltx_lora_training\convert_kukkiri_ltx.py` で変換すると、jasna の LTX 経路で使えます（CLI は `--restoration-model-name ltx --restoration-model-path <変換先のフォルダー>`、GUI は変換先を `model_weights\ltx-restore\` にする）。重みは jasna に含まれず、配布元から各自で取得します（14.8 GB。変換後の transformer が別に 13.4 GB）。16 GB の GPU で確認しており、frozen ビルドでは使えません。手順は [ltx_kukkiri.md](ltx_kukkiri.md)。
+
+### 6.5 オプション: LTX の native block を先にビルドする
+
+LTX（6.4 節の kukkiri の重みなど）をソースから動かすと、transformer のブロックは 2 つの経路のどちらかで走ります。C++/CUDA の native block と、torch.compile の経路です。native block は初回の使用時にビルドされますが、Windows では `cl` が PATH にあるシェル（Visual Studio の開発者シェル）からしかビルドできません。通常のシェルでは、ログに `LTX native blocks off (no C++ compiler (cl) found to build it)` が出て、torch.compile の経路になります。この経路は遅く（RTX 5060 Ti、kukkiri の 2-step NVFP4、同梱のテストクリップの 2 回目で LTX 61.6 s に対し native block は 39.1 s）、window の長さごとの初回コンパイルにも数分かかります。
+
+次のスクリプトは、native block をこの PC の GPU 向けにビルドして `jasna\ltx\native\prebuilt\` に置きます。以後はどのシェルから起動しても、コンパイラなしで読み込まれます。必要なのは 1 節の VS Build Tools と CUDA Toolkit、5.3 節の `[dev]`（ninja）で、追加のインストールはありません。
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+.\.venv\Scripts\python.exe scripts\build_ltx_native.py; "exit=$LASTEXITCODE"
+```
+
+**合格の確認:**
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+.\.venv\Scripts\python.exe scripts\build_ltx_native.py --status   # -> current: jasna_ltx_native.pyd matches the sources, ...
+```
+
+- ビルドは 1〜2 分です（RTX 5060 Ti の PC で 68 秒）。nvcc の警告が大量に流れますが、最後の行が `exit=0` なら成功です。
+- スクリプトは `vswhere` で `vcvars64.bat` を探し、その環境を自分のプロセスに読み込みます。開発者シェルから起動する必要はありません。見つからないときは `--vcvars <vcvars64.bat のパス>` で渡します。
+- スクリプトは、開発者シェルから素のままビルドすると失敗する 2 点も回避します。日本語版の `cl` の出力を torch が cp932 として読んで `UnicodeDecodeError` になる点と、CUDA 13.2 のヘッダーが MSVC の従来のプリプロセッサを拒否する点（`glue.cu` の `#error`。`/Zc:preprocessor` を渡す）です。
+- **コードか torch を更新したとき、GPU を替えたときは、もう一度実行します。** `prebuilt\` の block は、ビルドした時点のソース、torch、GPU のアーキテクチャに合わせてあり、古くなっても読み込まれ続けます。`scripts\check_setup.py`（7.1 節）は、記録（`jasna_ltx_native.build.json`）と現状が合わないと `[WARN] ltx native block` を出します。
+- やめるには `jasna\ltx\native\prebuilt\` を消します（git の管理外）。
+- native block が無い場合も LTX は動きます。`0.13.0+modi` は torch.compile の再コンパイル上限を upstream の 64 から 256 に上げてあり、短い window（9 / 17 / 33 / 65 フレーム）が混ざる素材でも `FailOnRecompileLimitHit` で落ちません（[T16](#ランタイム)）。
 
 ---
 
@@ -475,7 +502,7 @@ uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
 
 ### 9.6 確認する
 
-7.1 節（`check_setup.py`）と 7.2 節（テストクリップ）を実行します。`check_setup.py` は、改名していない kukkiri のフォルダー、残っている `.rtx` のエンジン、古い console script も報告します。
+7.1 節（`check_setup.py`）と 7.2 節（テストクリップ）を実行します。`check_setup.py` は、改名していない kukkiri のフォルダー、残っている `.rtx` のエンジン、古い console script も報告します。6.5 節で native block をビルドしてあった場合は、`[WARN] ltx native block` が出たら 6.5 節をもう一度実行します。
 
 ### 9.7 元に戻す
 
@@ -539,6 +566,8 @@ uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
   Windows の最低要件は 610。NVIDIA 公式からドライバを更新する。
 - **T15: `--frame-generation-backend rtx` が使えない**
   effect には RTX 40 シリーズ以降の GPU が必要。それ以外の GPU は `--frame-generation-backend rife`（6.1 節）を使う。
+- **T16: LTX が `torch._dynamo.exc.FailOnRecompileLimitHit` で落ちる**
+  native block が無い経路（ログに `LTX native blocks off`）で、torch.compile の再コンパイル上限を超えた。upstream v0.13.0 の上限 64 は、短い window の長さが 5 種類そろう素材（カットの多いアニメなど）で超える。`0.13.0+modi` は上限を 256 にしてある（`jasna/tensor_utils.py`）ので、まずコードを更新する。それでも出るなら 6.5 節で native block をビルドする。
 
 BasicVSR++ の読み込みで `holds more than tensors ... loading it without the weights-only check` の警告が出るのは、287 MB の full 版など学習器が保存したチェックポイントを読んだときのフォークのフォールバックで、正常です。
 

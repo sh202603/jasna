@@ -18,7 +18,7 @@ How to set up Jasna on Windows and run it **from source**.
 
 The guide follows these conventions, so that a person can read it top to bottom and an AI agent can be given the steps to run and check one by one.
 
-- **There are eight steps, S1 to S8**, run in the order of the table below. Each step is a pair of commands and an acceptance check. Do not go on to the next step until the check's commands print what is expected. When a step fails, look up the matching item (T1 to T15) under [Troubleshooting](#troubleshooting).
+- **There are eight steps, S1 to S8**, run in the order of the table below. Each step is a pair of commands and an acceptance check. Do not go on to the next step until the check's commands print what is expected. When a step fails, look up the matching item (T1 to T16) under [Troubleshooting](#troubleshooting).
 - **Every code block runs on its own** (PowerShell 7 or newer). Each block starts by setting `$Workspace` again (`C:\jasna-dev` when the environment variable `WORKSPACE` is not set) and by a `Set-Location`. The venv is never activated: the blocks name `.venv\Scripts\python.exe` and call `uv pip --python`. No block relies on the session state a block before it left behind.
 - **There are only two variables**: the environment variables `WORKSPACE` (the work root, default `C:\jasna-dev`; keep it a short ASCII path) and `CUDA_PATH` (where the CUDA Toolkit is; its installer sets it).
 - **Steps can be run again** (a step that is already done changes nothing). Exceptions are noted in the table.
@@ -42,7 +42,7 @@ Notes for handing the guide to an AI agent:
 - **Never run two GPU steps at once** (part of S7, and S8).
 - **A person judges whether the output video is restored correctly.** The checks of this guide end at frame counts and exit codes.
 - Where the console code page is cp932, setting `$env:PYTHONUTF8 = "1"` is the safe choice for anything that reads a subprocess's output.
-- Add the optional features (Sections 6.1 to 6.4) after S1 to S8 pass.
+- Add the optional features (Sections 6.1 to 6.5) after S1 to S8 pass.
 - Sample skills that make an agent run this guide are in `scripts\agent_skills\` ([README](../../scripts/agent_skills/README.md)). They say how to run the guide's blocks from an agent shell, where to ask a person first and what to report.
 
 ---
@@ -299,7 +299,7 @@ Set-Location "$Workspace\jasna"
 Get-Item model_weights\lada_mosaic_restoration_model_generic_v1.2.pth, model_weights\rfdetr-v6.onnx, assets\test_clip1_1080p.mp4
 ```
 
-Sections 6.1 to 6.4 below are optional features. Add them after S1 to S8 pass.
+Sections 6.1 to 6.5 below are optional features. Add them after S1 to S8 pass.
 
 ### 6.1 Optional: RIFE frame interpolation model (for `--frame-generation`)
 
@@ -329,6 +329,33 @@ RelayVSR can be used in two places: `--upscale relayvsr` (whole-frame upscaling)
 ### 6.4 Optional: kukkiri's LTX weights
 
 The LTX-2.5 weights for mosaic restoration that [kukkiri](https://github.com/treehog2/kukkiri) publishes as plaintext safetensors (`kiyo-ltx-v1`) run on jasna's LTX path once the bundled script `scripts\ltx_lora_training\convert_kukkiri_ltx.py` has converted them (CLI: `--restoration-model-name ltx --restoration-model-path <converted folder>`; GUI: convert into `model_weights\ltx-restore\`). The weights are not part of jasna; get them from their publisher (14.8 GB, plus 13.4 GB for the converted transformer). Verified on a 16 GB GPU; not usable in a frozen build. The steps are in [ltx_kukkiri.md](ltx_kukkiri.md).
+
+### 6.5 Optional: build the native LTX block ahead of time
+
+When LTX runs from source (with kukkiri's weights of Section 6.4, for example), the transformer blocks take one of two paths: the C++/CUDA native block, or torch.compile. The native block is built on first use, but on Windows only from a shell with `cl` on PATH (a Visual Studio developer shell). In a plain shell the log says `LTX native blocks off (no C++ compiler (cl) found to build it)` and the run takes the torch.compile path. That path is slower (RTX 5060 Ti, kukkiri 2-step NVFP4, second run of the bundled test clip: LTX 61.6 s against 39.1 s with the native block), and the first use of every window length compiles for minutes.
+
+The script below builds the native block for this PC's GPU and puts it in `jasna\ltx\native\prebuilt\`. From then on it loads without a compiler, whatever shell starts jasna. It needs the VS Build Tools and the CUDA Toolkit of Section 1 and the `[dev]` extra of Section 5.3 (ninja); nothing more is installed.
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+.\.venv\Scripts\python.exe scripts\build_ltx_native.py; "exit=$LASTEXITCODE"
+```
+
+**Acceptance check:**
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+.\.venv\Scripts\python.exe scripts\build_ltx_native.py --status   # -> current: jasna_ltx_native.pyd matches the sources, ...
+```
+
+- The build takes one to two minutes (68 seconds on the RTX 5060 Ti PC). nvcc prints a long stream of warnings; the build succeeded when the last line is `exit=0`.
+- The script finds `vcvars64.bat` with `vswhere` and reads its environment into its own process, so it does not have to be started from a developer shell. When nothing is found, pass `--vcvars <path to vcvars64.bat>`.
+- The script also works around two points that fail a plain build from a developer shell: torch reads the output of a Japanese `cl` as cp932 and raises `UnicodeDecodeError`, and the headers of CUDA 13.2 refuse MSVC's traditional preprocessor (an `#error` in `glue.cu`; the script passes `/Zc:preprocessor`).
+- **Run it again after updating the code or torch, or changing the GPU.** The block in `prebuilt\` fits the sources, the torch and the GPU architecture of the moment it was built, and keeps being loaded when it is old. `scripts\check_setup.py` (Section 7.1) prints `[WARN] ltx native block` when the record (`jasna_ltx_native.build.json`) no longer matches.
+- To stop using it, delete `jasna\ltx\native\prebuilt\` (not tracked by git).
+- LTX also runs without the native block. `0.13.0+modi` raises torch.compile's recompile limit from upstream's 64 to 256, so material that mixes the short windows (9 / 17 / 33 / 65 frames) no longer stops with `FailOnRecompileLimitHit` ([T16](#runtime)).
 
 ---
 
@@ -475,7 +502,7 @@ Replace the commands of your scripts and batch files with the [mapping table in 
 
 ### 9.6 Check
 
-Run Section 7.1 (`check_setup.py`) and Section 7.2 (the test clip). `check_setup.py` also reports kukkiri folders that are not renamed, leftover `.rtx` engines and old console scripts.
+Run Section 7.1 (`check_setup.py`) and Section 7.2 (the test clip). `check_setup.py` also reports kukkiri folders that are not renamed, leftover `.rtx` engines and old console scripts. If you had built the native block (Section 6.5), run Section 6.5 again when it prints `[WARN] ltx native block`.
 
 ### 9.7 Going back
 
@@ -539,6 +566,8 @@ Each item reads "symptom, cause, fix". The numbers are referred to from the step
   The minimum on Windows is 610. Update the driver from NVIDIA's site.
 - **T15: `--frame-generation-backend rtx` is not available**
   The effect needs an RTX 40 series or newer GPU. On other GPUs use `--frame-generation-backend rife` (Section 6.1).
+- **T16: LTX stops with `torch._dynamo.exc.FailOnRecompileLimitHit`**
+  The run took the path without the native block (the log says `LTX native blocks off`) and passed torch.compile's recompile limit. Upstream v0.13.0's limit of 64 is passed by material whose tracks use all five short window lengths (cut-heavy anime, for example). `0.13.0+modi` sets the limit to 256 (`jasna/tensor_utils.py`), so update the code first. If it still happens, build the native block (Section 6.5).
 
 A warning `holds more than tensors ... loading it without the weights-only check` while BasicVSR++ loads is the fork's fallback for a checkpoint saved by a trainer (the 287 MB full file, for example) and is normal.
 
