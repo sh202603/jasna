@@ -203,15 +203,26 @@ NVENC_H264_SOURCE_BITRATE_CAP_FACTOR = 2.0
 SOURCE_BITRATE_CAP_BUFFER_RATIO = 2
 
 
+def frame_generation_multiplier(frame_generation: bool | int) -> int:
+    """``frame_generation`` as the output frame multiplier: ``True`` is upstream's 2x, an int
+    (+modi: 2 or 4) the multiplier itself, ``False`` or 1 no generation."""
+    if frame_generation is True:
+        return 2
+    if not frame_generation:
+        return 1
+    return max(1, int(frame_generation))
+
+
 def source_bitrate_cap_options(
     metadata: VideoMetadata,
     *,
     output_codec: str,
     vendor: AcceleratorVendor,
-    frame_generation: bool,
+    frame_generation: bool | int,
 ) -> dict[str, str]:
-    """With ``frame_generation`` or a field-rate (double-rate deinterlaced) source the output has
-    twice the frames per source frame, so the ceiling doubles for each to keep every frame's share."""
+    """With ``frame_generation`` the output has ``frame_generation_multiplier`` times the frames, and a
+    field-rate (double-rate deinterlaced) source twice the frames per source frame, so the ceiling scales
+    with each to keep every frame's share."""
     if metadata.video_bitrate <= 0:
         logger.warning(
             "No source bitrate for %s; encoding without a source-tied bitrate ceiling",
@@ -224,7 +235,7 @@ def source_bitrate_cap_options(
         factor = SOURCE_BITRATE_CAP_FACTORS.get(
             metadata.codec_name.lower(), DEFAULT_SOURCE_BITRATE_CAP_FACTOR
         )
-    frames_per_source_frame = (2 if frame_generation else 1) * (2 if metadata.field_rate else 1)
+    frames_per_source_frame = frame_generation_multiplier(frame_generation) * (2 if metadata.field_rate else 1)
     maxrate = int(metadata.video_bitrate * factor * frames_per_source_frame)
     return {
         "maxrate": str(maxrate),
@@ -317,7 +328,7 @@ def resolve_encoder_options(
     encoder_settings: dict[str, object],
     *,
     smart_fragment: bool,
-    frame_generation: bool = False,
+    frame_generation: bool | int = False,
 ) -> tuple[EncoderSpec, dict[str, str]]:
     """Pick the encoder spec and the final FFmpeg options for one output."""
     specs = SPECS_BY_ENCODER_VENDOR[vendor]
