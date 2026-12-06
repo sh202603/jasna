@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""+modi: check a from-source setup of this fork against the build guide.
+
+Run it with the venv's interpreter, from anywhere::
+
+    .venv/bin/python scripts/check_setup.py            # Linux
+    .venv\\Scripts\\python scripts\\check_setup.py       # Windows
+
+Each line is one check: PASS, FAIL (the setup is broken; the hint names the guide section that
+fixes it), WARN (works, but something optional is missing or stale) or INFO. The exit code is 1
+when a check failed, so a script or an AI agent can loop "run, fix what failed, run again".
+``--json`` prints the same results as a JSON list.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.metadata
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+GUIDE = "docs/en/building_windows.md" if sys.platform == "win32" else "docs/en/building_linux.md"
+MIN_DRIVER = 610 if sys.platform == "win32" else 580
+RESTORATION_MODEL = "lada_mosaic_restoration_model_generic_v1.2.pth"
+DEFAULT_DETECTION_MODEL = "rfdetr-v6.onnx"
+VALI_FORK_API = "DecodeSingleSurfaceAsyncDetailed"
+
+
+@dataclass
+class Result:
+    check: str
+    status: str  # PASS / FAIL / WARN / INFO
+    detail: str
+    fix: str = ""
+
+
+def unmet_requirements(requirements: list[str], extra: str, installed: dict[str, str]) -> list[str]:
+    """The requirements of ``extra`` (and the unconditional ones) that ``installed`` does not satisfy."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    unmet = []
+    for line in requirements:
+        requirement = Requirement(line)
+        if requirement.marker is not None and not (
+            requirement.marker.evaluate({"extra": ""}) or requirement.marker.evaluate({"extra": extra})
+        ):
+            continue
+        version = installed.get(canonicalize_name(requirement.name))
+        if version is None:
+            unmet.append(f"{requirement.name} is not installed (needs {requirement.specifier or 'any version'})")
+        elif not requirement.specifier.contains(version, prereleases=True):
+            unmet.append(f"{requirement.name} {version} (needs {requirement.specifier})")
+    return unmet
+
+
+def ffprobe_major(version_output: str) -> int | None:
+    """The major version in the first line of ``ffprobe -version`` (``n8.1``, ``8.0.1-0ubuntu1``, ``N-123-g..`` builds)."""
+    match = re.search(r"ffprobe version n?(\d+)\.", version_output)
+    return int(match.group(1)) if match else None
+
+
+def _installed() -> dict[str, str]:
+    from packaging.utils import canonicalize_name
+
+    return {canonicalize_name(dist.metadata["Name"]): dist.version for dist in importlib.metadata.distributions()}
+
+
+def _check_python() -> Result:
+    version = ".".join(map(str, sys.version_info[:3]))
+    if sys.version_info[:2] == (3, 13):
+        return Result("python", "PASS", version)
+    return Result("python", "WARN", f"{version}: the guide is verified with Python 3.13 only", f"{GUIDE} section 3")
+
+
+def _check_jasna() -> Result:
+    try:
+        version = importlib.metadata.version("jasna")
+    except importlib.metadata.PackageNotFoundError:
+        return Result("jasna", "FAIL", "not installed in this interpreter", f"{GUIDE} section 5.3")
+    if not version.endswith("+modi"):
+        return Result("jasna", "WARN", f"{version}: not a +modi build of this fork")
+    return Result("jasna", "PASS", version)
+
+
+def _check_requirements() -> Result:
+    try:
+        requirements = importlib.metadata.requires("jasna") or []
+    except importlib.metadata.PackageNotFoundError:
+        return Result("dependencies", "FAIL", "jasna is not installed", f"{GUIDE} section 5.3")
+    installed = _installed()
+    extra = "amd" if "+rocm" in installed.get("torch", "") else "nvidia"
+    unmet = unmet_requirements(requirements, extra, installed)
+    if unmet:
+        return Result("dependencies", "FAIL", f"[{extra}] " + "; ".join(unmet), f"{GUIDE} section 5.3 (rerun the install command)")
+    return Result("dependencies", "PASS", f"every pin of the [{extra}] extra is installed (torch {installed.get('torch')})")
+
+
+def _check_vali() -> Result:
+    if "+rocm" in _installed().get("torch", ""):
+        return Result("python_vali", "INFO", "not used on AMD")
+    try:
+        import python_vali
+    except Exception as error:  # an ImportError, or a missing FFmpeg shared library
+        return Result("python_vali", "FAIL", f"import failed: {error}", f"{GUIDE} section 5.2")
+    if not hasattr(python_vali.PyDecoder, VALI_FORK_API):
+        return Result(
+            "python_vali", "FAIL", f"this wheel lacks {VALI_FORK_API}: it is not the fork's build", f"{GUIDE} section 5.2 and 5.3"
+        )
+    return Result("python_vali", "PASS", f"{importlib.metadata.version('python_vali')} with the fork API")
+
+
+def _check_mmengine_patch() -> Result:
+    spec = importlib.util.find_spec("mmengine")
+    if spec is None or spec.origin is None:
+        return Result("mmengine patch", "FAIL", "mmengine is not installed", f"{GUIDE} section 5.3")
+    source = (Path(spec.origin).parent / "model" / "__init__.py").read_text(encoding="utf-8")
+    if "is_available" not in source:
+        return Result("mmengine patch", "FAIL", "the bundled patch is not applied", f"{GUIDE} section 5.4")
+    return Result("mmengine patch", "PASS", "applied")
+
+
+def _check_gpu() -> list[Result]:
+    results = []
+    try:
+        import torch
+    except Exception as error:
+        return [Result("torch", "FAIL", f"import failed: {error}", f"{GUIDE} section 5.3")]
+    if not torch.cuda.is_available():
+        return [Result("gpu", "FAIL", "torch sees no CUDA device", f"{GUIDE} section 1 (driver) and 5.3")]
+    capability = torch.cuda.get_device_capability(0)
+    name = torch.cuda.get_device_name(0)
+    memory = torch.cuda.get_device_properties(0).total_memory / 2**30
+    status = "PASS" if capability >= (7, 5) else "FAIL"
+    results.append(Result("gpu", status, f"{name}, compute capability {capability[0]}.{capability[1]}, {memory:.0f} GiB"))
+    if shutil.which("nvidia-smi"):
+        query = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True
+        )
+        driver = query.stdout.strip().splitlines()[0] if query.returncode == 0 and query.stdout.strip() else ""
+        major = int(driver.split(".")[0]) if driver.split(".")[0].isdigit() else None
+        if major is None:
+            results.append(Result("nvidia driver", "WARN", "nvidia-smi gave no driver version"))
+        elif major < MIN_DRIVER:
+            results.append(Result("nvidia driver", "FAIL", f"{driver}: jasna needs {MIN_DRIVER} or newer", f"{GUIDE} section 1"))
+        else:
+            results.append(Result("nvidia driver", "PASS", driver))
+    return results
+
+
+def _check_ffmpeg() -> list[Result]:
+    results = []
+    for tool in ("ffmpeg", "ffprobe"):
+        if shutil.which(tool) is None:
+            results.append(Result(tool, "FAIL", "not on PATH", f"{GUIDE} section 1"))
+    if shutil.which("ffprobe"):
+        output = subprocess.run(["ffprobe", "-version"], capture_output=True, text=True).stdout
+        major = ffprobe_major(output)
+        first_line = output.splitlines()[0] if output else ""
+        if major == 8:
+            results.append(Result("ffprobe", "PASS", first_line))
+        elif major is None:
+            results.append(Result("ffprobe", "WARN", f"could not read a version from: {first_line}"))
+        else:
+            results.append(Result("ffprobe", "FAIL", f"major version {major}: jasna needs 8", f"{GUIDE} section 1"))
+    return results
+
+
+def _check_tk() -> Result:
+    try:
+        import tkinter  # noqa: F401
+    except Exception as error:
+        return Result("tkinter", "WARN", f"the GUI will not start ({error}); the CLI works", f"{GUIDE} section 1")
+    return Result("tkinter", "PASS", "available (GUI)")
+
+
+def _check_model_weights() -> list[Result]:
+    try:
+        from jasna.model_weights_resolver import resolve_model_weights_dir
+
+        directory = resolve_model_weights_dir()
+    except Exception as error:
+        return [Result("model_weights", "FAIL", f"cannot resolve the folder: {error}", f"{GUIDE} section 6")]
+    if not directory.is_dir():
+        return [Result("model_weights", "FAIL", f"{directory} does not exist", f"{GUIDE} section 6")]
+    results = [Result("model_weights", "PASS", str(directory))]
+    if not (directory / RESTORATION_MODEL).is_file():
+        results.append(Result("restoration model", "FAIL", f"{RESTORATION_MODEL} is missing", f"{GUIDE} section 6"))
+    if not (directory / DEFAULT_DETECTION_MODEL).is_file():
+        results.append(Result("detection model", "WARN", f"{DEFAULT_DETECTION_MODEL} (the default detector) is missing", f"{GUIDE} section 6"))
+    optional = {"rife.pth": "--frame-generation-backend rife", "swiftvr-distill.pt": "--secondary-restoration swiftvr-distill"}
+    for name, use in optional.items():
+        present = "present" if (directory / name).is_file() else "absent"
+        results.append(Result(name, "INFO", f"{present} (optional, for {use})"))
+    results.extend(_check_leftovers(directory))
+    return results
+
+
+def _check_leftovers(directory: Path) -> list[Result]:
+    """What a ``0.12.4+modi`` setup leaves behind that ``0.13.0+modi`` no longer uses or finds."""
+    results = []
+    for folder in sorted(path for path in directory.iterdir() if path.is_dir()):
+        old = sorted(folder.glob("ltx-restore-alpha1-distill2-*.safetensors"))
+        if old and not list(folder.glob("ltx-restore-alpha2-distill2-*.safetensors")):
+            results.append(Result(
+                f"ltx model {folder.name}", "WARN",
+                "holds the 2-step transformer under its 0.12 name (alpha1) only",
+                "rename alpha1 to alpha2 in the file names, or pass --ltx-previous-models (docs/en/ltx_kukkiri.md)",
+            ))
+    rtx_engines = [path.name for path in directory.iterdir() if ".rtx." in path.name]
+    if rtx_engines:
+        results.append(Result(
+            "TensorRT-RTX engines", "INFO",
+            f"{len(rtx_engines)} file(s) with an .rtx tag are no longer used and can be deleted (e.g. {rtx_engines[0]})",
+        ))
+    return results
+
+
+def _check_stale_scripts() -> list[Result]:
+    scripts = Path(sys.executable).parent
+    stale = [name for name in ("jasna-postprocess", "jasna-postprocess.exe", "jasna-framegen", "jasna-framegen.exe") if (scripts / name).exists()]
+    if stale:
+        return [Result(
+            "console scripts", "WARN", f"{', '.join(stale)} is left from an older install and no longer works",
+            f"delete it from {scripts}",
+        )]
+    return []
+
+
+def run_checks() -> list[Result]:
+    results = [_check_python(), _check_jasna()]
+    try:
+        import packaging  # noqa: F401
+    except ImportError:
+        results.append(Result("dependencies", "WARN", "the packaging module is missing; pins not checked"))
+    else:
+        results.append(_check_requirements())
+        results.append(_check_vali())
+    results.append(_check_mmengine_patch())
+    results.extend(_check_gpu())
+    results.extend(_check_ffmpeg())
+    results.append(_check_tk())
+    results.extend(_check_model_weights())
+    results.extend(_check_stale_scripts())
+    return results
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--json", action="store_true", help="print the results as a JSON list")
+    args = parser.parse_args()
+    results = run_checks()
+    failed = sum(result.status == "FAIL" for result in results)
+    warned = sum(result.status == "WARN" for result in results)
+    if args.json:
+        print(json.dumps([asdict(result) for result in results], ensure_ascii=False, indent=2))
+    else:
+        for result in results:
+            line = f"[{result.status}] {result.check:<22} {result.detail}"
+            print(line + (f"\n       -> {result.fix}" if result.fix and result.status != "PASS" else ""))
+        print(f"Result: {failed} failed, {warned} warning(s), {len(results)} checks")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

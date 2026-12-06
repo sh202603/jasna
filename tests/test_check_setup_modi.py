@@ -1,0 +1,66 @@
+"""+modi: the pure parts of scripts/check_setup.py (the from-source setup check of the build guides)."""
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+_SPEC = importlib.util.spec_from_file_location(
+    "check_setup", Path(__file__).resolve().parents[1] / "scripts" / "check_setup.py"
+)
+check_setup = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = check_setup  # dataclasses looks the module up while it is being executed
+_SPEC.loader.exec_module(check_setup)
+
+REQUIREMENTS = [
+    "av==18.1.1",
+    "numpy",
+    'torch==2.12.1+cu130; platform_machine != "ARM64" and extra == "nvidia"',
+    'torch-tensorrt==2.12.0; extra == "nvidia"',
+    'torch==2.14.0+rocm10.1.0; extra == "amd"',
+    'pytest; extra == "dev"',
+]
+
+
+def test_a_complete_install_has_no_unmet_requirement():
+    installed = {"av": "18.1.1", "numpy": "2.3.0", "torch": "2.12.1+cu130", "torch-tensorrt": "2.12.0+cu130"}
+
+    assert check_setup.unmet_requirements(REQUIREMENTS, "nvidia", installed) == []
+
+
+def test_an_old_pin_and_a_missing_package_are_reported_and_other_extras_are_ignored():
+    installed = {"av": "18.1.0", "torch": "2.12.1+cu130", "torch-tensorrt": "2.12.0+cu130"}
+
+    unmet = check_setup.unmet_requirements(REQUIREMENTS, "nvidia", installed)
+
+    assert unmet == ["av 18.1.0 (needs ==18.1.1)", "numpy is not installed (needs any version)"]
+
+
+@pytest.mark.parametrize(
+    ("output", "major"),
+    [
+        ("ffprobe version 8.1.2 Copyright (c) 2007-2026 the FFmpeg developers", 8),
+        ("ffprobe version n8.1-12-gabcdef Copyright", 8),
+        ("ffprobe version 7.1.1-1ubuntu1 Copyright", 7),
+        ("ffprobe version N-121234-gabcdef Copyright", None),
+    ],
+)
+def test_the_major_version_is_read_from_release_and_tagged_builds(output, major):
+    assert check_setup.ffprobe_major(output) == major
+
+
+def test_an_ltx_folder_with_only_the_old_two_step_name_is_flagged(tmp_path):
+    old = tmp_path / "ltx-kukkiri"
+    old.mkdir()
+    (old / "ltx-restore-alpha1-distill2-int8.safetensors").touch()
+    renamed = tmp_path / "ltx-new"
+    renamed.mkdir()
+    (renamed / "ltx-restore-alpha2-distill2-int8.safetensors").touch()
+    (tmp_path / "rfdetr-v6.bs1-4.fp16.rtx.linux.engine").touch()
+
+    results = check_setup._check_leftovers(tmp_path)
+
+    assert [(result.check, result.status) for result in results] == [
+        ("ltx model ltx-kukkiri", "WARN"),
+        ("TensorRT-RTX engines", "INFO"),
+    ]
