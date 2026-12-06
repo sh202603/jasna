@@ -37,6 +37,12 @@ def compiles(device: torch.device, dtype: torch.dtype) -> bool:
     return has_triton() and (dtype != torch.bfloat16 or half_dtype(device) == torch.bfloat16)
 
 
+# modi: upstream's 64 is passed by an LTX run on the torch.compile path (no native block) whose
+# tracks use every lone window length: ``transformer.linear`` compiles as its own frame, once per
+# linear name and input shape, about 13 a window length.
+RECOMPILE_LIMIT = 256
+
+
 def compile_static(fn: Callable, mode: str, device: torch.device, dtype: torch.dtype) -> Callable:
     """``fn`` (computing in ``dtype``) compiled with static shapes. Raises dynamo's recompile
     limits so every shape a run meets gets its own graph, and makes hitting them an error
@@ -44,7 +50,7 @@ def compile_static(fn: Callable, mode: str, device: torch.device, dtype: torch.d
     Triton, and in bf16 where inductor has no bf16 (:func:`half_dtype` is fp16)."""
     if not compiles(device, dtype):
         return fn
-    torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 64)
+    torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, RECOMPILE_LIMIT)
     torch._dynamo.config.accumulated_cache_size_limit = max(torch._dynamo.config.accumulated_cache_size_limit, 1024)
     torch._dynamo.config.fail_on_recompile_limit_hit = True
     return torch.compile(fn, dynamic=False, mode=mode)
