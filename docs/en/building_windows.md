@@ -35,6 +35,8 @@ The guide follows these conventions, so that a person can read it top to bottom 
 | S7 | Check the whole setup ([7.1](#71-checking-the-whole-setup)) | automatic | 10 s | `check_setup.py` exits with code 0 |
 | S8 | Smoke run ([7.2](#72-smoke-run)) | automatic (uses the GPU) | 15 to 60 min the first time, under 1 min after that | the output has 300 frames |
 
+The table holds the required steps. If you use LTX ([Section 6.4](#64-optional-kukkiris-ltx-weights)), also run [Section 6.5](#65-optional-build-the-native-ltx-block-ahead-of-time) (prebuilding the native block; automatic, one to two minutes) after S8 passes. Without it LTX runs the slower torch.compile path.
+
 Notes for handing the guide to an AI agent:
 
 - **S1 and S6 are manual.** S1 includes installers and steps that need administrator rights (VS Build Tools, CUDA Toolkit, NVIDIA driver, unpacking ffmpeg and the junction). The models of S6 come from upstream's release package; no command of this guide fetches them.

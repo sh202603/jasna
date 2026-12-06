@@ -123,6 +123,14 @@ The other LTX options (`--ltx-large-canvas`, `--ltx-overlap`, `--ltx-seed`,
 The secondary restoration can also be `swiftvr-inline`, `swiftvr-distill` or `relayvsr`
 (not together with `--ltx-auto-split`; see [changes_vs_upstream.md §3.4](changes_vs_upstream.md#34-secondary-restorers-that-redraw-ltx-windows-swiftvr-inline--swiftvr-distill--relayvsr), with measurements).
 
+**Full speed needs the native block.**
+The transformer blocks run either in the C++/CUDA native block or on the slower torch.compile path.
+A log line `LTX native blocks off` means the run is on the torch.compile path.
+On Windows a plain shell does not build the native block, so build it ahead of time with
+[Section 6.5 of building_windows.md](building_windows.md#65-optional-build-the-native-ltx-block-ahead-of-time) (one to two minutes, once).
+On Linux it is built on the first run when `nvcc`, a C++ compiler and ninja are present.
+On an RTX 5060 Ti in fast mode, LTX took 41.4 s with the native block and 68.0 s on the torch.compile path for the bundled test clip.
+
 ### In the GUI
 
 The GUI has no field for a model folder: it reads the LTX model from `model_weights/ltx-restore/`.

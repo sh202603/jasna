@@ -124,6 +124,14 @@ LTX の他のオプション（`--ltx-large-canvas`、`--ltx-overlap`、`--ltx-s
 （`--ltx-auto-split` とは併用できません。[changes_vs_upstream.md §3.4](changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr)。実測もそこにあります）。
 `--ltx-fast` には NVFP4 のファイルが要ります（[高速モード（NVFP4）](#4-高速モードnvfp4)）。
 
+**速度を出すには native block が要ります。**
+transformer のブロックは、C++/CUDA の native block か、遅い torch.compile の経路のどちらかで走ります。
+ログに `LTX native blocks off` の行が出ていれば、torch.compile の経路です。
+Windows では、通常のシェルからは native block がビルドされないので、
+[building_windows.md の 6.5 節](building_windows.md#65-オプション-ltx-の-native-block-を先にビルドする)で先にビルドしておきます（1〜2 分、1 回だけ）。
+Linux では、`nvcc`、C++ コンパイラ、ninja があれば初回の実行時にビルドされます。
+RTX 5060 Ti、高速モード、同梱のテストクリップでは、LTX の時間は native block で 41.4 秒、torch.compile の経路で 68.0 秒でした。
+
 ### GUI で使う
 
 GUI にはモデルフォルダーを選ぶ欄がなく、LTX のモデルは `model_weights/ltx-restore/` から読みます。
