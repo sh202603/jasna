@@ -46,10 +46,13 @@ Default scope is S1 to S8 (Sections 1 to 7 of the guide): prerequisites,
 clone, venv, the VALI wheel, the `[dev,nvidia]` install and the mmengine
 patch, weights, the whole-setup check, the smoke run.
 
-The optional features (the guide's Sections 6.1 to 6.4: RIFE, SwiftVR,
-RelayVSR, kukkiri's LTX weights) and the frozen build (Section 8,
-`frozen_build.md`) are done only when the user asks, and only after S1 to S8
-pass. Each has its own document linked from the guide; read it first.
+The optional features (the guide's Sections 6.1 to 6.5: RIFE, SwiftVR,
+RelayVSR, kukkiri's LTX weights, prebuilding the native LTX block) and the
+frozen build (Section 8, `frozen_build.md`) are done only when the user asks,
+and only after S1 to S8 pass. Sections 6.1 to 6.4 and the frozen build each
+have their own document linked from the guide; read it first. Section 6.5 is
+complete in the guide. When the user sets up LTX (Section 6.4), offer Section
+6.5 as well: without it LTX runs the slower torch.compile path.
 
 An existing setup from the previous base is updated with the guide's update
 section, not by starting over (see "Updating from the previous base").
@@ -81,7 +84,7 @@ activated venv, so a fresh shell per call is fine. What still needs care:
   step file and note it.
 - **Run the acceptance block after every step** and compare its output with
   the `# ->` comments. Do not start the next step until it matches. A failure
-  goes to the guide's Troubleshooting section (items T1 to T15) before you
+  goes to the guide's Troubleshooting section (items T1 to T16) before you
   try anything else.
 - **Three steps are long and quiet**: S4 (the VALI build, minutes without
   output), S5 (a download of about 6 GB) and the first S8 (TensorRT engine
