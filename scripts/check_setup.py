@@ -221,6 +221,43 @@ def _check_leftovers(directory: Path) -> list[Result]:
     return results
 
 
+def _build_ltx_native():
+    """``scripts/build_ltx_native.py`` as a module (``scripts`` is not a package)."""
+    spec = importlib.util.spec_from_file_location("build_ltx_native", Path(__file__).with_name("build_ltx_native.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ltx_native_result(status: str, detail: str, compiler_on_path: bool) -> Result:
+    """The check line for the prebuilt native LTX block in ``status`` (``build_ltx_native.prebuilt_status``)."""
+    build = "run scripts/build_ltx_native.py" + (f" ({GUIDE} section 6.5)" if sys.platform == "win32" else "")
+    if status == "current":
+        return Result("ltx native block", "PASS", detail)
+    if status in ("stale", "unknown"):
+        return Result("ltx native block", "WARN", f"{detail}; LTX still loads this block, which may not fit the code", build)
+    if compiler_on_path:
+        return Result("ltx native block", "INFO", "not prebuilt; LTX builds it on first use with the compiler on PATH")
+    return Result(
+        "ltx native block", "INFO",
+        "not prebuilt and no C++ compiler on PATH: LTX runs the slower torch.compile path (optional, for LTX only)", build,
+    )
+
+
+def _check_ltx_native() -> list[Result]:
+    try:
+        import torch
+        from torch.utils.cpp_extension import get_cxx_compiler
+
+        if not torch.cuda.is_available() or "+rocm" in torch.__version__:
+            return []
+        builder = _build_ltx_native()
+        status, detail = builder.prebuilt_status(builder.PREBUILT, builder.current_build())
+        return [ltx_native_result(status, detail, shutil.which(get_cxx_compiler()) is not None)]
+    except Exception as error:
+        return [Result("ltx native block", "WARN", f"could not be checked: {error}")]
+
+
 def _check_stale_scripts() -> list[Result]:
     scripts = Path(sys.executable).parent
     stale = [name for name in ("jasna-postprocess", "jasna-postprocess.exe", "jasna-framegen", "jasna-framegen.exe") if (scripts / name).exists()]
@@ -246,6 +283,7 @@ def run_checks() -> list[Result]:
     results.extend(_check_ffmpeg())
     results.append(_check_tk())
     results.extend(_check_model_weights())
+    results.extend(_check_ltx_native())
     results.extend(_check_stale_scripts())
     return results
 

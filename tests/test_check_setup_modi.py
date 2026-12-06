@@ -49,6 +49,29 @@ def test_the_major_version_is_read_from_release_and_tagged_builds(output, major)
     assert check_setup.ffprobe_major(output) == major
 
 
+@pytest.mark.parametrize(
+    ("status", "compiler_on_path", "expected"),
+    [
+        ("current", False, "PASS"),
+        ("stale", True, "WARN"),
+        ("unknown", True, "WARN"),
+        ("absent", True, "INFO"),
+        ("absent", False, "INFO"),
+    ],
+)
+def test_a_stale_native_ltx_block_warns_and_a_missing_one_does_not(status, compiler_on_path, expected):
+    result = check_setup.ltx_native_result(status, "detail", compiler_on_path)
+
+    assert result.status == expected
+    assert bool(result.fix) == (status != "current" and not (status == "absent" and compiler_on_path))
+
+
+def test_the_native_ltx_block_check_loads_the_build_script():
+    builder = check_setup._build_ltx_native()
+
+    assert builder.prebuilt_status(Path("no-such-folder"), {})[0] == "absent"
+
+
 def test_an_ltx_folder_with_only_the_old_two_step_name_is_flagged(tmp_path):
     old = tmp_path / "ltx-kukkiri"
     old.mkdir()
