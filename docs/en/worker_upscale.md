@@ -499,13 +499,50 @@ which makes 2.9 GiB taken by others, and the cases were run once each.
 - The row that generates 3840x2160 peaks at 14.9 GiB, 1 GiB below the limit of a 16 GB card. A
   setup with more taken by other programs has not been measured.
 
+### Weight streaming measured on Windows
+
+Windows 11, the same RTX 5080 16 GB (dual boot with Linux), 64 GB of host memory, 2026-12-07,
+`0.13.0+modi` (`41ee197b`), RelayVSR fork `d21ecae`. The inputs are a 720x480 clip of 890 frames
+and a 1920x1080 clip of 899 frames. LTX runs kukkiri's weights on the native block. Every case
+was measured once (for BasicVSR++ at 1620x1080 without weight streaming, the second run). The
+whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and includes the desktop
+(1.6 to 1.8 GiB). In the LTX rows it is the peak of the whole run, the denoise included.
+
+| Primary | Output | Without weight streaming | With weight streaming (default) |
+|---|---|---|---|
+| BasicVSR++ | 1620×1080 | 49.1 s, 13.3 GiB | 48.6 s, 8.1 GiB |
+| BasicVSR++ | 3240×2160 | 130.6 s, 13.3 GiB | 129.6 s, 9.2 GiB |
+| LTX | 1620×1080 | 77.5 s, 14.8 GiB | 76.5 s, 13.1 GiB |
+| LTX | 3240×2160 | 162.6 s, 15.1 GiB | 162.6 s, 13.2 GiB |
+| LTX (1920×1080 input) | 3840×2160 | 212.5 s, 15.2 GiB | 216.3 s, 13.3 GiB |
+| LTX, `--secondary-restoration relayvsr` | 720×480 | 78.0 s, 13.9 GiB | 77.4 s, 13.1 GiB |
+| LTX (768 px windows), `--secondary-restoration relayvsr` | 1920×1080 | refused at startup | 153.9 s, 15.0 GiB |
+| BasicVSR++, `bf16` weights | 1620×1080 | 53.0 s, 13.7 GiB | 52.5 s, 8.0 GiB |
+
+- **The time does not change.** The pairs differ by 2% at most. The runs take 10 to 20% longer
+  than on Linux, with and without weight streaming alike.
+- **Locking the memory works on Windows too.** The warning about streaming from pageable memory
+  never appeared. The identity check of the worker alone (the four configurations of Linux) gave
+  equal hashes for all frames as well.
+- **LTX with 1080p input and 2160p output finished even without weight streaming.** It ran out of
+  memory on Linux; the startup warning still appears. The K/V cache went to host memory and the
+  peak, 15.2 GiB, is close to the limit.
+- **Where the K/V cache went.** LTX at 1620x1080 without weight streaming had it on the GPU (in
+  host memory on Linux). The other rows match Linux.
+- 768 px windows with `--secondary-restoration relayvsr` without weight streaming, and `on` with
+  an old checkout, were refused at startup with the same messages as on Linux. `auto` with an old
+  checkout kept the weights on the GPU and finished.
+- With a folder input (two files) the worker started once, and both files ran with weight
+  streaming.
+- The user looked at the two outputs that weight streaming made possible and at the pair of
+  BasicVSR++ at 1620x1080 with and without it, and found nothing wrong (2026-12-07).
+
 ### Not measured
 
-- Windows. Weight streaming in RelayVSR itself has been verified on Windows; the runs through
-  jasna are Linux only.
 - Cards with 8 to 12 GB of VRAM, and cards with 20 GB or more.
-- Runs through jasna with the `bf16` weights (only the identity check of the worker alone).
+- The `bf16` weights beside LTX (only one BasicVSR++ case, measured on Windows).
 - A system where the OS refuses to lock the memory.
+- `auto` turning weight streaming off because host memory is short.
 
 The user looked at the two outputs that weight streaming made possible (LTX from 1920x1080 to
 3840x2160, and 768 px windows redrawn with `--secondary-restoration relayvsr`) and found nothing
