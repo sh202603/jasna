@@ -506,7 +506,10 @@ which makes 2.9 GiB taken by others, and the cases were run once each.
 - Cards with 8 to 12 GB of VRAM, and cards with 20 GB or more.
 - Runs through jasna with the `bf16` weights (only the identity check of the worker alone).
 - A system where the OS refuses to lock the memory.
-- The output has not been looked at.
+
+The user looked at the two outputs that weight streaming made possible (LTX from 1920x1080 to
+3840x2160, and 768 px windows redrawn with `--secondary-restoration relayvsr`) and found nothing
+wrong (2026-12-07).
 
 ## Behavior and limits
 

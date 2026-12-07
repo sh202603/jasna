@@ -326,7 +326,7 @@ SwiftVR（`--secondary-restoration swiftvr-inline`、`--upscale swiftvr`）は f
 
 ### 6.3 オプション: RelayVSR（全画面アップスケールと LTX window の描き直し）
 
-RelayVSR は 2 か所で使えます。`--upscale relayvsr`（全画面アップスケール）と、LTX モデルでの `--secondary-restoration relayvsr`（window の描き直し）で、どちらも CLI のみです。fork [`sh202603/RelayVSR`](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）のチェックアウトと `uv sync --locked --extra cu128` の専用 venv、倍率ごとの重みを必要とし、チェックアウトの場所を `--relayvsr-repo` で渡します。jasna の venv には何も入りません。セットアップ手順は [worker_upscale.md の「RelayVSR に必要なもの」](worker_upscale.md#relayvsr-に必要なもの)、LTX window での使い方は [changes_vs_upstream.md の 3.4](changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr)。
+RelayVSR は 2 か所で使えます。`--upscale relayvsr`（全画面アップスケール）と、LTX モデルでの `--secondary-restoration relayvsr`（window の描き直し）で、どちらも CLI のみです。fork [`sh202603/RelayVSR`](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）のチェックアウトと `uv sync --locked --extra cu128` の専用 venv、倍率ごとの重みを必要とし、チェックアウトの場所を `--relayvsr-repo` で渡します。jasna の venv には何も入りません。セットアップ手順は [worker_upscale.md の「RelayVSR に必要なもの」](worker_upscale.md#relayvsr-に必要なもの)、LTX window での使い方は [changes_vs_upstream.md の 3.4](changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr)。すでにチェックアウトがある場合は `git pull` で更新します。VRAM を減らす重みの先読み（`--relayvsr-wan-offload`、VRAM が 20 GB 未満の GPU では既定で有効）は 2026-12-06 の `d21ecae` 以降に入っていて、依存の変更は無いので `uv sync` のやり直しは要りません。
 
 ### 6.4 オプション: kukkiri の LTX 重み
 
