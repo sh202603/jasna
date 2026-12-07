@@ -13,6 +13,7 @@ from __future__ import annotations
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -288,10 +289,15 @@ class TestSession:
         with patch("torch.cuda.get_device_properties", return_value=NS(total_memory=16 << 30)):
             with pytest.raises(ValueError, match="needs a GPU with 20 GB or more"):
                 session_factory._check_worker_beside_large_canvas(config, device)
-            with pytest.raises(ValueError, match="relayvsr with an LTX model and --ltx-large-canvas"):
-                session_factory._check_worker_beside_large_canvas(
-                    replace(config, secondary_restoration="relayvsr"), device
-                )
+            relayvsr = replace(config, secondary_restoration="relayvsr")
+            paths = patch.object(session_factory, "_relayvsr_paths", return_value=(Path("rv"), None, None))
+            # RelayVSR passes with its weights streamed from host memory, and only then.
+            with paths, patch.object(session_factory, "_wan_offload_verdict", return_value=(False, None)):
+                with pytest.raises(ValueError, match="relayvsr with an LTX model .*--relayvsr-wan-offload on"):
+                    session_factory._check_worker_beside_large_canvas(relayvsr, device)
+            with paths, patch.object(session_factory, "_wan_offload_verdict", return_value=(True, None)) as verdict:
+                session_factory._check_worker_beside_large_canvas(relayvsr, device)
+            assert verdict.call_args.args == (relayvsr, device, Path("rv"))
             session_factory._check_worker_beside_large_canvas(replace(config, ltx_large_canvas=False), device)
             session_factory._check_worker_beside_large_canvas(
                 replace(config, secondary_restoration="swiftvr-distill"), device

@@ -149,12 +149,20 @@ def add_secondary_groups(parser: argparse.ArgumentParser) -> None:
     )
     relayvsr.add_argument(
         "--relayvsr-kv-cache", type=str, default="auto", choices=["auto", "gpu", "cpu"],
-        help="Where the Wan K/V cache of a window lives: auto uses the GPU when it fits at the start of "
-             "the window, cpu keeps it in host memory (default: %(default)s).",
+        help="Where the Wan K/V cache of a video (--upscale) or a window lives: auto uses the GPU when it "
+             "fits at the start, for --upscale beside what the restoration still takes after that; cpu "
+             "keeps it in host memory (default: %(default)s).",
     )
     relayvsr.add_argument(
         "--relayvsr-kv-cache-dtype", type=str, default="native", choices=["native", "int8"],
         help="int8 halves the K/V cache and changes the output slightly (default: %(default)s).",
+    )
+    relayvsr.add_argument(
+        "--relayvsr-wan-offload", type=str, default="auto", choices=["auto", "on", "off"],
+        help="Keep the Wan block weights in host memory and stream them to the GPU one block ahead of "
+             "the computation: the same frames at about the same speed, with 3.8 GiB (fp8) or 7.5 GiB "
+             "(bf16) less VRAM for 4.1 or 8.1 GiB of locked host memory. auto turns it on for a GPU "
+             "under 20 GB when the checkout has it and the host memory is free (default: %(default)s).",
     )
 
 def add_upscale_arguments(upscale) -> None:
@@ -248,6 +256,7 @@ def session_config_fields(args: argparse.Namespace, restoration_models: dict) ->
         relayvsr_wan_weights=str(getattr(args, "relayvsr_wan_weights", "fp8")),
         relayvsr_kv_cache=str(getattr(args, "relayvsr_kv_cache", "auto")),
         relayvsr_kv_cache_dtype=str(getattr(args, "relayvsr_kv_cache_dtype", "native")),
+        relayvsr_wan_offload=str(getattr(args, "relayvsr_wan_offload", "auto")),
         upscale_swiftvr_tile=float(args.upscale_swiftvr_tile),
         upscale_swiftvr_window=int(args.upscale_swiftvr_window),
     )
@@ -361,9 +370,13 @@ def _check_worker_upscale(args: argparse.Namespace, secondary_name: str) -> None
     else:
         if int(args.relayvsr_window_size) < 2:
             raise ValueError("--relayvsr-window-size must be at least 2")
-        from jasna.restorer.relayvsr_common import resolve_relayvsr_paths
+        from jasna.restorer.relayvsr_common import require_wan_offload, resolve_relayvsr_paths
 
-        resolve_relayvsr_paths(args.relayvsr_repo, args.relayvsr_python, args.relayvsr_weights_dir, option=option)
+        repo, _, _ = resolve_relayvsr_paths(
+            args.relayvsr_repo, args.relayvsr_python, args.relayvsr_weights_dir, option=option
+        )
+        if str(args.relayvsr_wan_offload) == "on":
+            require_wan_offload(repo)  # here, not after the restoration has run
 
 
 def check_job_options(args: argparse.Namespace, *, restoration_backend: str) -> None:

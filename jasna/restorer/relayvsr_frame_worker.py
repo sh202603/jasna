@@ -19,10 +19,22 @@ pairs would hold the Wan weights twice.
 
 The top level is stdlib-only, so jasna's tests can import this file.
 
-Wire protocol (parent = jasna venv, child = this); frames are RGB uint8, HWC:
-  child  -> parent (once): ``{"status":"ready","scale","wan_weights"}\\n``
-  parent -> child : ``{"op":"begin","h","w","wan","flash"}\\n``
-  child  -> parent: ``{"status":"begin","scale","wan_weights"}\\n``
+With ``--wan-offload`` the Wan block weights stay in host memory and RelayVSR streams them to
+the GPU one block ahead of the computation. The frames are the same; what the worker holds on
+the GPU drops by the size of the weights.
+
+With ``--kv-cache auto`` RelayVSR puts the K/V cache on the GPU when it fits into the memory
+that is free at the video's first frame. The parent shares the card and grows after that
+moment, so it names the bytes it will still take (``reserve``) and the worker keeps the cache
+in host memory when the cache does not fit beside them.
+
+Wire protocol (parent = jasna venv, child = this); frames are RGB uint8, HWC. ``STATE`` is
+``"scale","wan_weights","wan_offload","pinned"`` (``pinned`` is null without ``--wan-offload``
+and false when the host memory of the weights could not be locked):
+  child  -> parent (once): ``{"status":"ready",STATE}\\n``
+  parent -> child : ``{"op":"begin","h","w","wan","flash","reserve"}\\n`` (``reserve``: bytes of
+                    GPU memory the parent will still take during the video, 0 when left out)
+  child  -> parent: ``{"status":"begin",STATE}\\n``
   parent -> child : ``{"op":"frame"}\\n`` then h*w*3 bytes
   child  -> parent: zero or more [``{"i","h","w"}\\n`` then h*w*3 bytes], then
                     ``{"more":true}\\n``
@@ -62,6 +74,8 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--wan-weights", default="bf16", choices=["bf16", "fp8"])
     ap.add_argument("--kv-cache", default="auto", choices=["auto", "gpu", "cpu"])
     ap.add_argument("--kv-cache-dtype", default="native", choices=["native", "int8"])
+    ap.add_argument("--wan-offload", action="store_true",
+                    help="keep the Wan block weights in host memory and stream them to the GPU")
     ap.add_argument("--verbose", action="store_true", help="send worker stdout to stderr, not /dev/null")
     return ap.parse_args()
 
@@ -107,6 +121,38 @@ def _send(proto, message: dict) -> None:
 
 def _log(text: str) -> None:
     print(f"[relayvsr-frame-worker] {text}", file=sys.stderr, flush=True)
+
+
+def _state(stream) -> dict:
+    """What the parent reports about the pair the worker holds."""
+    streamer = getattr(stream.wan, "block_streamer", None)
+    return {
+        "scale": int(stream.scale),
+        "wan_weights": stream.wan_weights,
+        "wan_offload": streamer is not None,
+        "pinned": None if streamer is None else bool(streamer.pinned),
+    }
+
+
+def _kv_cache_beside(stream, torch, height: int, width: int, reserve: int) -> str:
+    """``--kv-cache auto`` for one video: ``"cpu"`` when the cache does not fit beside the
+    ``reserve`` bytes the parent will still take, else ``"auto"`` (RelayVSR decides at the first
+    frame, by the rule repeated here: ``StreamingSession.resolve_wan_kv_cache``)."""
+    if reserve <= 0 or stream.device.type != "cuda":
+        return "auto"
+    stride = stream.stride
+    padded_h, padded_w = height + (-height) % stride, width + (-width) % stride
+    free, _ = torch.cuda.mem_get_info(stream.device)
+    free += torch.cuda.memory_reserved(stream.device) - torch.cuda.memory_allocated(stream.device)
+    headroom = 2**30 + 320 * (stream.scale * padded_h) * (stream.scale * padded_w)
+    needed = stream.wan_kv_cache_bytes(padded_h, padded_w)
+    if needed + headroom + reserve <= free:
+        return "auto"
+    _log(
+        f"K/V cache in host memory: {needed / 2**30:.1f} GiB and {headroom / 2**30:.1f} GiB of headroom do not "
+        f"fit beside the {reserve / 2**30:.1f} GiB the parent reserves ({free / 2**30:.1f} GiB free)"
+    )
+    return "cpu"
 
 
 def _source(stdin, proto, torch, input_frame, height: int, width: int):
@@ -156,14 +202,21 @@ def main() -> None:
 
     def load(wan: str, flash: str):
         started = time.perf_counter()
+        # Named only when asked for: a checkout from before the option does not take the argument.
+        offload = {"wan_offload": True} if args.wan_offload else {}
         stream = build_stream(
             wan, flash,
             device=args.device, dtype="bf16", window_size=args.window_size, seed=_SEED,
             kv_cache=args.kv_cache, kv_cache_dtype=args.kv_cache_dtype, wan_weights=args.wan_weights,
+            **offload,
         )
+        state = _state(stream)
+        streamed = ""
+        if state["wan_offload"]:
+            streamed = f", streamed from {'locked' if state['pinned'] else 'pageable'} host memory"
         _log(
             f"loaded the {stream.scale}x pair in {time.perf_counter() - started:.1f}s "
-            f"(Wan weights {stream.wan_weights}, window size {args.window_size})"
+            f"(Wan weights {stream.wan_weights}{streamed}, window size {args.window_size})"
         )
         return stream
 
@@ -174,7 +227,7 @@ def main() -> None:
 
     loaded = (os.path.abspath(args.wan_checkpoint), os.path.abspath(args.flash_checkpoint))
     stream = load(*loaded)
-    _send(proto, {"status": "ready", "scale": int(stream.scale), "wan_weights": stream.wan_weights})
+    _send(proto, {"status": "ready", **_state(stream)})
 
     while True:
         header = _read_header(stdin)
@@ -190,7 +243,10 @@ def main() -> None:
                 release()  # the old Wan weights leave before the new ones arrive
                 stream = load(*wanted)
                 loaded = wanted
-            _send(proto, {"status": "begin", "scale": int(stream.scale), "wan_weights": stream.wan_weights})
+            if args.kv_cache == "auto":
+                # Per video: the stream outlives it, and the next one may come with another reserve.
+                stream.wan_kv_cache = _kv_cache_beside(stream, torch, height, width, int(header.get("reserve", 0)))
+            _send(proto, {"status": "begin", **_state(stream)})
             started = time.perf_counter()
             done = _run_video(stream, stdin, proto, torch, InputFrame, to_uint8, height, width)
             if args.verbose:

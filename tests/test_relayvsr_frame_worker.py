@@ -34,14 +34,28 @@ _FAKE_SESSION = textwrap.dedent(
     """
     import os, sys
     from itertools import islice
+    from types import SimpleNamespace
     import torch
     from .streaming import OutputFrame
 
+    # A stand-in card: the K/V cache of any video is 4 GiB and FAKE_FREE_GIB are free.
+    FREE = os.environ.get("FAKE_FREE_GIB")
+    if FREE is not None:
+        torch.cuda.mem_get_info = lambda device=None: (int(float(FREE) * 2**30), 16 * 2**30)
+        torch.cuda.memory_reserved = torch.cuda.memory_allocated = lambda device=None: 0
+
     class Stream:
-        def __init__(self, scale, window_size, wan_weights, kv_cache):
+        stride = 2
+
+        def __init__(self, scale, window_size, wan_weights, kv_cache, wan):
             self.scale, self.window_size, self.wan_weights = scale, window_size, wan_weights
             self.resolved_wan_kv_cache = None
-            self._kv_cache = kv_cache
+            self.wan_kv_cache = kv_cache
+            self.wan = wan
+            self.device = SimpleNamespace(type="cpu" if FREE is None else "cuda")
+
+        def wan_kv_cache_bytes(self, padded_height, padded_width):
+            return 4 * 2**30
 
         def reset(self):
             print("fake-reset", file=sys.stderr, flush=True)
@@ -51,7 +65,9 @@ _FAKE_SESSION = textwrap.dedent(
             first = next(iterator, None)
             if first is None:
                 raise ValueError("Cannot infer an empty stream.")
-            self.resolved_wan_kv_cache = "cpu" if self._kv_cache == "auto" else self._kv_cache
+            # RelayVSR's own verdict for "auto": the cache fits the stand-in card, not the CPU run.
+            auto = "cpu" if FREE is None else "gpu"
+            self.resolved_wan_kv_cache = auto if self.wan_kv_cache == "auto" else self.wan_kv_cache
             shape = tuple(first.rgb.shape)
             start, first_window = first, True
             while True:
@@ -71,12 +87,17 @@ _FAKE_SESSION = textwrap.dedent(
                 if len(window) < self.window_size:
                     return
 
-    def build_stream(wan, flash, *, device, dtype, window_size, seed, kv_cache, kv_cache_dtype, wan_weights):
+    def build_stream(wan, flash, *, device, dtype, window_size, seed, kv_cache, kv_cache_dtype, wan_weights, **extra):
         assert (dtype, seed) == ("bf16", 42)
+        # A checkout from before weight streaming must never be handed the argument.
+        assert extra in ({}, {"wan_offload": True}), extra
         print("this print must not reach the wire")
         scale = 2 if os.path.basename(wan) == "wan_x2.safetensors" else 4
         assert os.path.basename(flash) == ("flash_x2.safetensors" if scale == 2 else "flash.safetensors")
-        return Stream(scale, window_size, wan_weights, kv_cache)
+        model = SimpleNamespace()
+        if extra:
+            model.block_streamer = SimpleNamespace(pinned=os.environ.get("FAKE_HOST_LOCK") != "refused")
+        return Stream(scale, window_size, wan_weights, kv_cache, model)
 
     def to_uint8(rgb):
         return rgb[0].add(1).mul(127.5).round().clamp(0, 255).to(torch.uint8).permute(1, 2, 0).contiguous()
@@ -85,7 +106,8 @@ _FAKE_SESSION = textwrap.dedent(
 
 
 @pytest.fixture(scope="module")
-def worker(tmp_path_factory):
+def site(tmp_path_factory):
+    """``(weights dir, environment)`` of a stand-in RelayVSR checkout."""
     root = tmp_path_factory.mktemp("relayvsr")
     package = root / "site" / "refvsr_inference" / "runtime"
     package.mkdir(parents=True)
@@ -98,24 +120,33 @@ def worker(tmp_path_factory):
     for name in ("wan.safetensors", "flash.safetensors", "wan_x2.safetensors", "flash_x2.safetensors"):
         (weights / name).touch()
 
-    env = dict(os.environ, PYTHONPATH=str(root / "site"))
+    return weights, dict(os.environ, PYTHONPATH=str(root / "site"))
+
+
+def _spawn(site, *, env=None, **options):
+    weights, base = site
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("jasna.restorer.worker_env.external_worker_env", lambda: dict(env))
-        worker = relayvsr.RelayvsrWorker(
+        patch.setattr("jasna.restorer.worker_env.external_worker_env", lambda: dict(base, **(env or {})))
+        return relayvsr.RelayvsrWorker(
             rv_python=sys.executable, weights_dir=weights, device="cpu", scale=2, window_size=16,
-            wan_weights="bf16", startup_timeout_s=120,
+            wan_weights="bf16", startup_timeout_s=120, **options,
         )
+
+
+@pytest.fixture(scope="module")
+def worker(site):
+    worker = _spawn(site)
     yield worker
     worker.close()
     assert worker._proc.poll() == 0  # stdin closed: a clean exit
 
 
-def _video(worker, frames, scale=2):
+def _video(worker, frames, scale=2, **options):
     """``(frames answered per pushed frame, frames answered at the end, all output frames)``."""
     height, width = frames.shape[2:]
     upscaler = relayvsr.RelayvsrStreamUpscaler(
         worker, torch.device("cpu"), source_size=(width, height),
-        output_size=(width * scale, height * scale), strength=1.0,
+        output_size=(width * scale, height * scale), strength=1.0, **options,
     )
     counts, restored = [], []
     for frame in frames:
@@ -170,6 +201,52 @@ def test_failure_inside_a_video_leaves_the_worker_for_the_next(worker):
 
     counts, at_end, restored = _video(worker, _frames(5))
     assert (sum(counts), at_end, len(restored)) == (0, 5, 5)
+
+
+def test_weights_stay_on_the_gpu_unless_streaming_is_asked_for(worker):
+    assert worker._held == (2, "bf16", False, None)
+
+
+@pytest.mark.parametrize(("lock", "pinned"), [("granted", True), ("refused", False)])
+def test_streamed_weights_are_reported_with_the_state_of_their_host_memory(site, caplog, lock, pinned):
+    with caplog.at_level("INFO", logger=relayvsr.__name__):
+        worker = _spawn(site, wan_offload=True, env={"FAKE_HOST_LOCK": lock})
+    try:
+        assert worker._held == (2, "bf16", True, pinned)
+        assert "streamed from host memory" in caplog.text
+        assert ("pageable host memory" in caplog.text) == (not pinned)
+        _, at_end, restored = _video(worker, _frames(3))
+        assert (at_end, len(restored)) == (3, 3)
+    finally:
+        worker.close()
+
+
+def _placed(worker, caplog, reserve_gib):
+    """Where the K/V cache of a video went that began with ``reserve_gib`` reserved by the parent."""
+    caplog.clear()
+    with caplog.at_level("INFO", logger=relayvsr.__name__):
+        _video(worker, _frames(3), reserve_bytes=int(reserve_gib * 2**30))
+    return caplog.text.split("K/V cache on the ")[1].split(")")[0]
+
+
+def test_kv_cache_stays_in_host_memory_when_it_does_not_fit_beside_the_parents_reserve(site, caplog):
+    # 8 GiB free, a 4 GiB cache and RelayVSR's 1 GiB of headroom: 3 GiB are left for the parent.
+    worker = _spawn(site, env={"FAKE_FREE_GIB": "8"})
+    try:
+        assert _placed(worker, caplog, 0) == "gpu"
+        assert _placed(worker, caplog, 2.9) == "gpu"
+        assert _placed(worker, caplog, 3.1) == "cpu"
+        assert _placed(worker, caplog, 0) == "gpu"  # the verdict is the video's, not the stream's
+    finally:
+        worker.close()
+
+
+def test_a_named_kv_cache_place_ignores_the_parents_reserve(site, caplog):
+    worker = _spawn(site, env={"FAKE_FREE_GIB": "8"}, kv_cache="gpu")
+    try:
+        assert _placed(worker, caplog, 100) == "gpu"
+    finally:
+        worker.close()
 
 
 def test_defaults_are_relayvsrs():

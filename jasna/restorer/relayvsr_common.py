@@ -47,6 +47,22 @@ def check_build_stream_api(repo: Path) -> None:
         )
 
 
+def supports_wan_offload(repo: Path) -> bool:
+    """Whether ``build_stream()`` of the checkout takes ``wan_offload`` (weight streaming, in
+    ``windows-support`` since ``d21ecae``)."""
+    session = Path(repo) / _SESSION_REL
+    return session.is_file() and "wan_offload" in session.read_text(encoding="utf-8", errors="ignore")
+
+
+def require_wan_offload(repo: Path) -> None:
+    """``--relayvsr-wan-offload on`` with a checkout from before the option."""
+    if not supports_wan_offload(repo):
+        raise RuntimeError(
+            f"--relayvsr-wan-offload on needs a RelayVSR checkout with weight streaming, which {repo} "
+            f"does not have. Update it to the current windows-support branch of {RELAYVSR_FORK_URL}."
+        )
+
+
 def relayvsr_checkpoints(weights_dir: Path, scale: int) -> tuple[Path, Path]:
     """``(wan, flash)`` of the ``scale``x pair in ``weights_dir``."""
     wan_name, flash_name, source = _CHECKPOINTS[int(scale)]

@@ -36,6 +36,7 @@ class RelayvsrWindowRestorer:
         wan_weights: str = "fp8",
         kv_cache: str = "auto",
         kv_cache_dtype: str = "native",
+        wan_offload: bool = False,
         verbose: bool = False,
     ) -> None:
         from jasna.upscale.relayvsr import RelayvsrWorker
@@ -43,7 +44,7 @@ class RelayvsrWindowRestorer:
         self._worker = RelayvsrWorker(
             rv_python=rv_python, weights_dir=weights_dir, device=device, scale=RELAYVSR_WINDOW_SCALE,
             window_size=window_size, wan_weights=wan_weights, kv_cache=kv_cache, kv_cache_dtype=kv_cache_dtype,
-            verbose=verbose,
+            wan_offload=wan_offload, verbose=verbose,
         )
 
     def restore(self, frames: torch.Tensor, *, keep_start: int, keep_end: int) -> list[torch.Tensor]:

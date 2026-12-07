@@ -56,6 +56,7 @@ class RelayvsrWorker:
         wan_weights: str = "fp8",
         kv_cache: str = "auto",
         kv_cache_dtype: str = "native",
+        wan_offload: bool = False,
         startup_timeout_s: float = DEFAULT_STARTUP_TIMEOUT_S,
         verbose: bool = False,
     ) -> None:
@@ -76,6 +77,8 @@ class RelayvsrWorker:
             "--kv-cache", str(kv_cache),
             "--kv-cache-dtype", str(kv_cache_dtype),
         ]
+        if wan_offload:
+            cmd.append("--wan-offload")
         if verbose:
             cmd.append("--verbose")
 
@@ -115,7 +118,8 @@ class RelayvsrWorker:
 
     def _report_weights(self, header: dict) -> None:
         used = header.get("wan_weights")
-        held = (header.get("scale"), used)
+        streamed, pinned = bool(header.get("wan_offload")), header.get("pinned")
+        held = (header.get("scale"), used, streamed, pinned)
         if held == self._held:
             return  # the same pair as for the video before
         self._held = held
@@ -124,7 +128,15 @@ class RelayvsrWorker:
                 "[relayvsr] Wan weights run as %s, not %s (FP8 needs an RTX 40 series or newer GPU)",
                 used, self._wan_weights_requested,
             )
-        logger.info("[relayvsr] worker holds the %sx pair (Wan weights %s)", header.get("scale"), used)
+        if streamed and pinned is False:
+            logger.warning(
+                "[relayvsr] the Wan weights stream from pageable host memory (the OS refused to lock it): "
+                "the frames are the same, the keyframes take about twice as long"
+            )
+        logger.info(
+            "[relayvsr] worker holds the %sx pair (Wan weights %s%s)",
+            header.get("scale"), used, ", streamed from host memory" if streamed else "",
+        )
 
     def _read_header(self) -> dict | None:
         line = self._proc.stdout.readline()
@@ -165,16 +177,21 @@ class RelayvsrWorker:
             raise RuntimeError(f"[relayvsr] worker error: {resp['error']}")
         return resp
 
-    def begin(self, width: int, height: int, scale: int) -> None:
+    def begin(self, width: int, height: int, scale: int, *, reserve_bytes: int = 0) -> None:
         """Start a video of ``width`` x ``height`` frames at ``scale``. The worker loads the
-        pair of that factor first when it holds the other one."""
+        pair of that factor first when it holds the other one. ``reserve_bytes`` is the GPU
+        memory this process will still take during the video: with ``--relayvsr-kv-cache auto``
+        the worker keeps the K/V cache in host memory when it does not fit beside them."""
         from jasna.restorer.relayvsr_common import relayvsr_checkpoints
 
         self._check_running()
         if self._streaming:
             raise RuntimeError("[relayvsr] the previous video has not ended")
         wan, flash = relayvsr_checkpoints(self._weights_dir, scale)
-        self._send({"op": "begin", "h": int(height), "w": int(width), "wan": str(wan), "flash": str(flash)})
+        self._send({
+            "op": "begin", "h": int(height), "w": int(width), "wan": str(wan), "flash": str(flash),
+            "reserve": max(0, int(reserve_bytes)),
+        })
         # An answer left unread leaves the worker out of step; nothing can be sent after that.
         self._broken = True
         resp = self._answer()
@@ -270,12 +287,14 @@ class RelayvsrStreamUpscaler:
         source_size: Size,
         output_size: Size,
         strength: float,
+        reserve_bytes: int = 0,
     ) -> None:
         self._worker = worker
         self._device = device
         self._source_size = source_size
         self._output_size = output_size
         self._strength = strength
+        self._reserve_bytes = int(reserve_bytes)
         self._scale = relayvsr_scale(source_size[1], output_size[1])
         # Below full strength the frames the model has not answered yet wait here for their mix.
         self._sources: deque[torch.Tensor] = deque()
@@ -285,7 +304,7 @@ class RelayvsrStreamUpscaler:
     @torch.no_grad()
     def push(self, frame: torch.Tensor) -> Iterator[torch.Tensor]:
         if not self._begun:
-            self._worker.begin(*self._source_size, self._scale)
+            self._worker.begin(*self._source_size, self._scale, reserve_bytes=self._reserve_bytes)
             self._begun = True
         if self._strength < 1.0:
             self._sources.append(frame.cpu())

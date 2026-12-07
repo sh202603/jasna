@@ -261,7 +261,7 @@ def _build_secondary_restorer(config: SessionConfig, device: "torch.device"):
     if config.secondary_restoration == "relayvsr":
         from jasna.restorer.relayvsr_window_restorer import RelayvsrWindowRestorer
 
-        _, rv_python, weights_dir = _relayvsr_paths(config)
+        repo, rv_python, weights_dir = _relayvsr_paths(config)
         return RelayvsrWindowRestorer(
             rv_python=rv_python,
             weights_dir=weights_dir,
@@ -270,6 +270,7 @@ def _build_secondary_restorer(config: SessionConfig, device: "torch.device"):
             wan_weights=config.relayvsr_wan_weights,
             kv_cache=config.relayvsr_kv_cache,
             kv_cache_dtype=config.relayvsr_kv_cache_dtype,
+            wan_offload=relayvsr_wan_offload(config, device, repo),
         )
     raise ValueError(f"Unsupported secondary restoration: {config.secondary_restoration}")
 
@@ -286,6 +287,64 @@ def _relayvsr_paths(config: SessionConfig) -> tuple[Path, Path, Path]:
     )
     relayvsr_checkpoints(paths[2], RELAYVSR_WINDOW_SCALE)
     return paths
+
+
+def _wan_offload_verdict(config: SessionConfig, device: "torch.device", repo: Path) -> tuple[bool, str | None]:
+    """``(streamed, why auto left the weights on the GPU)`` of ``--relayvsr-wan-offload``; the
+    reason is ``None`` where there is nothing to tell the user."""
+    from jasna.restorer.relayvsr_common import require_wan_offload, supports_wan_offload
+
+    mode = str(config.relayvsr_wan_offload)
+    if mode == "off":
+        return False, None
+    if device.type != "cuda":
+        if mode == "on":
+            raise ValueError("--relayvsr-wan-offload on needs a CUDA device")
+        return False, None
+    if mode == "on":
+        require_wan_offload(repo)
+        return True, None
+    import psutil
+    import torch
+
+    if torch.cuda.get_device_properties(device).total_memory >= WORKER_LARGE_CANVAS_MIN_BYTES:
+        return False, None
+    if not supports_wan_offload(repo):
+        return False, (
+            "RelayVSR checkout without weight streaming: the Wan weights stay on the GPU (update the "
+            "checkout to its current windows-support branch to free that VRAM)"
+        )
+    fp8 = config.relayvsr_wan_weights == "fp8" and torch.cuda.get_device_capability(device) >= (8, 9)
+    host_bytes = RELAYVSR_WAN_HOST_BYTES["fp8" if fp8 else "bf16"]
+    available = psutil.virtual_memory().available
+    if available < 2 * host_bytes:
+        return False, (
+            f"RelayVSR Wan weights stay on the GPU: streaming them locks {host_bytes / 2**30:.1f} GiB of host "
+            f"memory and {available / 2**30:.1f} GiB are free (--relayvsr-wan-offload on forces it)"
+        )
+    return True, None
+
+
+def relayvsr_wan_offload(config: SessionConfig, device: "torch.device", repo: Path) -> bool:
+    """+modi: whether the RelayVSR worker keeps its Wan weights in host memory and streams them
+    to the GPU (``--relayvsr-wan-offload``). The frames are the same either way. ``auto`` turns
+    it on where the worker shares a card under 20 GB with the restoration: it frees the size of
+    the weights on the GPU for that much locked host memory."""
+    streamed, reason = _wan_offload_verdict(config, device, repo)
+    if reason:
+        logger.info(reason)
+    return streamed
+
+
+def relayvsr_reserve_bytes(config: SessionConfig, output_size: "Size") -> int:
+    """+modi: GPU memory this process still takes after a ``--upscale relayvsr`` video has begun.
+    The worker places its K/V cache at the video's first frame, from the memory that is free
+    then; with ``--relayvsr-kv-cache auto`` it keeps the cache in host memory when the cache
+    does not fit beside these bytes."""
+    reserve = RELAYVSR_RESERVE_BASE_BYTES + RELAYVSR_RESERVE_BYTES_PER_OUTPUT_PIXEL * output_size[0] * output_size[1]
+    if config.restoration_model_name == "ltx":
+        reserve += RELAYVSR_RESERVE_LTX_DECODE_BYTES[bool(config.ltx_large_canvas)]
+    return reserve + RELAYVSR_RESERVE_MARGIN_BYTES
 
 
 def frame_upscale_size(config: SessionConfig, width: int, height: int) -> "Size | None":
@@ -433,48 +492,49 @@ def worker_upscale_writer(
             "RelayVSR generates %dx%d (%dx) and the result is resized to %dx%d: far more memory and time "
             "than %dp output", source_size[0] * scale, source_size[1] * scale, scale, *output_size, HEAVY_MODEL_HEIGHT,
         )
-    kv_cache = str(config.relayvsr_kv_cache)
-    if kv_cache == "auto" and config.restoration_model_name == "ltx" and device.type == "cuda":
-        import torch
-
-        if torch.cuda.get_device_properties(device).total_memory < WORKER_LARGE_CANVAS_MIN_BYTES:
-            # The worker decides when the video begins, where it cannot see the VRAM the LTX window
-            # decodes take later: a cache placed on the GPU then ran the card out of memory (16 GB).
-            kv_cache = "cpu"
-            logger.info("RelayVSR K/V cache in host memory beside LTX (--relayvsr-kv-cache gpu forces the GPU)")
     if session.upscale_worker is None:
-        _, rv_python, weights_dir = resolve_relayvsr_paths(
+        repo, rv_python, weights_dir = resolve_relayvsr_paths(
             config.relayvsr_repo, config.relayvsr_python, config.relayvsr_weights_dir
         )
         session.upscale_worker = RelayvsrWorker(
             rv_python=rv_python, weights_dir=weights_dir, device=str(device), scale=scale,
             window_size=int(config.relayvsr_window_size), wan_weights=str(config.relayvsr_wan_weights),
-            kv_cache=kv_cache, kv_cache_dtype=str(config.relayvsr_kv_cache_dtype),
-            verbose=verbose,
+            kv_cache=str(config.relayvsr_kv_cache), kv_cache_dtype=str(config.relayvsr_kv_cache_dtype),
+            wan_offload=relayvsr_wan_offload(config, device, repo), verbose=verbose,
         )
     upscaler = RelayvsrStreamUpscaler(
-        session.upscale_worker, device, source_size=source_size, output_size=output_size, strength=strength
+        session.upscale_worker, device, source_size=source_size, output_size=output_size, strength=strength,
+        reserve_bytes=relayvsr_reserve_bytes(config, output_size),
     )
     return StreamUpscaleWriter(writer, upscaler)
 
 
 def worker_upscale_ltx_warning(config: SessionConfig, device: "torch.device", source_size: "Size", output_size: "Size") -> str | None:
     """+modi: what to tell the user before an LTX job whose RelayVSR upscale is known not to fit:
-    on a 16 GB card the 4x pair (2560x1920 from 480p) ran out of memory in the compose pass,
-    after the whole denoise."""
+    with the Wan weights on the GPU, a 16 GB card ran out of memory in the compose pass at
+    2560x1920 (4x from 480p) and at 3840x2160 (2x from 1080p). With the weights streamed from
+    host memory both finished."""
     if config.upscale_model != "relayvsr" or config.restoration_model_name != "ltx" or device.type != "cuda":
         return None
     import torch
 
+    from jasna.restorer.relayvsr_common import resolve_relayvsr_paths
     from jasna.upscale.relayvsr import relayvsr_scale
 
     scale = relayvsr_scale(source_size[1], output_size[1])
-    if scale < 4 or torch.cuda.get_device_properties(device).total_memory >= WORKER_LARGE_CANVAS_MIN_BYTES:
+    generated = (source_size[0] * scale, source_size[1] * scale)
+    if generated[0] * generated[1] < RELAYVSR_LTX_TIGHT_PIXELS:
+        return None
+    if torch.cuda.get_device_properties(device).total_memory >= WORKER_LARGE_CANVAS_MIN_BYTES:
+        return None
+    repo, _, _ = resolve_relayvsr_paths(config.relayvsr_repo, config.relayvsr_python, config.relayvsr_weights_dir)
+    if _wan_offload_verdict(config, device, repo)[0]:
         return None
     return (
-        f"--upscale relayvsr generates {source_size[0] * scale}x{source_size[1] * scale} (4x) beside LTX: on a "
-        "16 GB card this ran out of memory in the compose pass. A lower --upscale-height (2x), --upscale swiftvr "
-        "or a second pass over the LTX output with --restoration-model-name none fits."
+        f"--upscale relayvsr generates {generated[0]}x{generated[1]} beside LTX with its Wan weights on the GPU: "
+        "on a 16 GB card this ran out of memory in the compose pass. --relayvsr-wan-offload on (a current "
+        "RelayVSR checkout and free host memory), a lower --upscale-height, --upscale swiftvr or a second pass "
+        "over the LTX output with --restoration-model-name none fits."
     )
 
 
@@ -592,7 +652,29 @@ def restores_ltx_windows(config: SessionConfig) -> bool:
 WORKER_LARGE_CANVAS_MIN_BYTES = 20 << 30
 """GPU memory a restorer in a worker of its own (SwiftVR, RelayVSR) needs beside the decode of a
 768 px LTX window: on a 16 GB card the decode or the worker ran out of memory (conv VAE, RTX 5080;
-the SwiftVR worker holds 5.5 GB between windows, the RelayVSR worker 5.0 GB)."""
+the SwiftVR worker holds 5.5 GB between windows, the RelayVSR worker 5.0 GB with its Wan weights
+on the GPU). The RelayVSR worker with streamed weights is exempt."""
+
+
+RELAYVSR_WAN_HOST_BYTES = {"fp8": int(4.1 * 2**30), "bf16": int(8.1 * 2**30)}
+"""Host memory the streamed Wan block weights lock (RelayVSR's own measurement, both factors)."""
+
+
+RELAYVSR_LTX_TIGHT_PIXELS = 2560 * 1920
+"""The smallest frame RelayVSR generated beside LTX when a 16 GB card ran out of memory with the
+Wan weights on the GPU (1280x960 fitted)."""
+
+# What the jasna process took on top of its level at a RelayVSR video's first frame (RTX 5080,
+# 2026-12-07, ``nvidia-smi`` per process): 0.9 GiB at 1440x1080 output and 2.4 to 2.8 GiB at
+# 2880x2160 beside BasicVSR++; 3.7, 5.3 and 5.9 GiB beside LTX with 512 px windows at 1440x1080,
+# 2880x2160 and 3840x2160. The decode of a 768 px window took 7.6 GiB.
+RELAYVSR_RESERVE_BASE_BYTES = int(0.75 * 2**30)
+RELAYVSR_RESERVE_BYTES_PER_OUTPUT_PIXEL = 450
+RELAYVSR_RESERVE_LTX_DECODE_BYTES = {False: int(2.5 * 2**30), True: int(7.0 * 2**30)}
+"""The decode of an LTX window, by ``--ltx-large-canvas``."""
+RELAYVSR_RESERVE_MARGIN_BYTES = 2**30
+"""Kept free on top: with the K/V cache on the GPU the same video took as long as with the
+cache in host memory, so the GPU is chosen only where the card is not filled by it."""
 
 
 def _check_worker_beside_large_canvas(config: SessionConfig, device: "torch.device") -> None:
@@ -602,13 +684,23 @@ def _check_worker_beside_large_canvas(config: SessionConfig, device: "torch.devi
     import torch
 
     total = torch.cuda.get_device_properties(device).total_memory
-    if total < WORKER_LARGE_CANVAS_MIN_BYTES:
-        raise ValueError(
-            f"--secondary-restoration {config.secondary_restoration} with an LTX model and --ltx-large-canvas "
-            f"needs a GPU with {WORKER_LARGE_CANVAS_MIN_BYTES >> 30} GB or more ({total / 2**30:.0f} GB here): "
-            "its worker does not fit beside the decode of a 768 px window. Drop --ltx-large-canvas or use "
-            "swiftvr-distill."
+    if total >= WORKER_LARGE_CANVAS_MIN_BYTES:
+        return
+    way_out = "Drop --ltx-large-canvas or use swiftvr-distill."
+    if config.secondary_restoration == "relayvsr":
+        if _wan_offload_verdict(config, device, _relayvsr_paths(config)[0])[0]:
+            # With its weights streamed the worker holds 1.2 GiB between windows (5.0 GiB otherwise):
+            # a 16 GB card with 2.9 GiB taken by other programs fitted.
+            return
+        way_out = (
+            "Stream the worker's weights (--relayvsr-wan-offload on: a current RelayVSR checkout and free host "
+            "memory), drop --ltx-large-canvas or use swiftvr-distill."
         )
+    raise ValueError(
+        f"--secondary-restoration {config.secondary_restoration} with an LTX model and --ltx-large-canvas "
+        f"needs a GPU with {WORKER_LARGE_CANVAS_MIN_BYTES >> 30} GB or more ({total / 2**30:.0f} GB here): "
+        f"its worker does not fit beside the decode of a 768 px window. {way_out}"
+    )
 
 
 def _validate_window_restorer(refined: SessionConfig) -> None:

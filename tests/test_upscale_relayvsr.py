@@ -30,14 +30,16 @@ _FAKE_WORKER = textwrap.dedent(
     if "--fail-start" in args:
         send({"status": "failed"}); sys.exit(1)
     weights = "bf16" if "--no-fp8" in args else args[args.index("--wan-weights") + 1]
-    send({"status": "ready", "scale": scale_of(args[args.index("--wan-checkpoint") + 1]), "wan_weights": weights})
+    streamed = "--wan-offload" in args
+    state = {"wan_weights": weights, "wan_offload": streamed, "pinned": "--no-lock" not in args if streamed else None}
+    send({"status": "ready", "scale": scale_of(args[args.index("--wan-checkpoint") + 1]), **state})
     while True:
         line = stdin.readline()
         if not line:
             break
         header = json.loads(line)
         h, w, scale = header["h"], header["w"], scale_of(header["wan"])
-        send({"status": "begin", "scale": scale, "wan_weights": weights})
+        send({"status": "begin", "scale": scale, **state})
         held, count = [], 0
 
         def emit():
@@ -170,7 +172,11 @@ def test_command_carries_the_options(weights_dir, worker_script, monkeypatch):
     assert cmd[cmd.index("--window-size") + 1] == "32"
     assert cmd[cmd.index("--wan-weights") + 1] == "bf16"
     assert cmd[cmd.index("--kv-cache") + 1] == "cpu" and cmd[cmd.index("--kv-cache-dtype") + 1] == "int8"
+    assert "--wan-offload" not in cmd
     assert "PYTHONPATH" not in seen["env"]
+
+    _worker(weights_dir, wan_offload=True).close()
+    assert "--wan-offload" in seen["cmd"]
 
     _worker(weights_dir).close()
     assert seen["cmd"][seen["cmd"].index("--wan-checkpoint") + 1] == str(weights_dir / "wan_x2.safetensors")
@@ -184,6 +190,18 @@ def test_fp8_fallback_is_reported(weights_dir, worker_script, monkeypatch, caplo
     with caplog.at_level("WARNING", logger=relayvsr.__name__):
         _worker(weights_dir).close()
     assert "run as bf16, not fp8" in caplog.text
+
+
+def test_weights_streamed_from_pageable_memory_are_reported(weights_dir, worker_script, monkeypatch, caplog):
+    with caplog.at_level("WARNING", logger=relayvsr.__name__):
+        _worker(weights_dir, wan_offload=True).close()
+    assert "pageable" not in caplog.text
+
+    real_popen = relayvsr.subprocess.Popen
+    monkeypatch.setattr(relayvsr.subprocess, "Popen", lambda cmd, **kwargs: real_popen([*cmd, "--no-lock"], **kwargs))
+    with caplog.at_level("WARNING", logger=relayvsr.__name__):
+        _worker(weights_dir, wan_offload=True).close()
+    assert "stream from pageable host memory" in caplog.text
 
 
 def test_worker_error_ends_the_video_and_keeps_the_worker(weights_dir, worker_script):
@@ -279,3 +297,13 @@ def test_checkout_without_build_stream_names_the_fork(tmp_path):
     repo = _checkout(tmp_path, session="# upstream\n")
     with pytest.raises(RuntimeError, match="sh202603/RelayVSR"):
         relayvsr_common.resolve_relayvsr_paths(str(repo), "", "")
+
+
+def test_weight_streaming_is_read_off_the_checkout(tmp_path):
+    old = _checkout(tmp_path / "old")
+    new = _checkout(tmp_path / "new", session="def build_stream(*, wan_offload=False): ...\n")
+
+    assert not relayvsr_common.supports_wan_offload(old) and relayvsr_common.supports_wan_offload(new)
+    relayvsr_common.require_wan_offload(new)
+    with pytest.raises(RuntimeError, match="--relayvsr-wan-offload on needs a RelayVSR checkout with weight streaming"):
+        relayvsr_common.require_wan_offload(old)

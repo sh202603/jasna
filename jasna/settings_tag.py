@@ -61,6 +61,7 @@ def _upscale_settings(config: SessionConfig) -> dict[str, object] | None:
         settings.update(
             window_size=config.relayvsr_window_size, wan_weights=config.relayvsr_wan_weights,
             kv_cache=config.relayvsr_kv_cache, kv_cache_dtype=config.relayvsr_kv_cache_dtype,
+            wan_offload=config.relayvsr_wan_offload,
         )
     if config.upscale_model == "dlss5":
         settings.update(

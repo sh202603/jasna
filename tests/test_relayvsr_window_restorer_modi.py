@@ -80,12 +80,12 @@ def _clip(count: int, height: int = 4, width: int = 6) -> torch.Tensor:
 
 
 def test_a_window_is_one_video_of_the_worker(worker_cls):
-    restorer = _restorer(window_size=32, wan_weights="bf16", kv_cache="cpu", kv_cache_dtype="int8")
+    restorer = _restorer(window_size=32, wan_weights="bf16", kv_cache="cpu", kv_cache_dtype="int8", wan_offload=True)
     restored = restorer.restore(_clip(8), keep_start=0, keep_end=8)
     worker = worker_cls.instances[0]
     assert worker.options == dict(
         rv_python=Path("py"), weights_dir=Path("w"), device="cuda:0", scale=2, window_size=32, wan_weights="bf16",
-        kv_cache="cpu", kv_cache_dtype="int8", verbose=False,
+        kv_cache="cpu", kv_cache_dtype="int8", wan_offload=True, verbose=False,
     )
     assert worker.begun == [(6, 4, 2)]  # width, height, the 2x pair
     assert len(restored) == 8 and all(frame.shape == (3, 8, 12) and frame.dtype == torch.uint8 for frame in restored)
@@ -169,6 +169,7 @@ class TestSession:
         paths = (tmp_path / "repo", tmp_path / "py", tmp_path / "weights")
         with (
             patch.object(session_factory, "_relayvsr_paths", return_value=paths),
+            patch.object(session_factory, "relayvsr_wan_offload", return_value=True) as wan_offload,
             patch("jasna.restorer.relayvsr_window_restorer.RelayvsrWindowRestorer") as restorer_cls,
         ):
             restorer = session_factory._build_secondary_restorer(
@@ -177,8 +178,9 @@ class TestSession:
         assert restorer is restorer_cls.return_value
         assert restorer_cls.call_args.kwargs == dict(
             rv_python=paths[1], weights_dir=paths[2], device="cuda:0", window_size=32, wan_weights="bf16",
-            kv_cache="cpu", kv_cache_dtype="int8",
+            kv_cache="cpu", kv_cache_dtype="int8", wan_offload=True,
         )
+        assert wan_offload.call_args.args[1:] == (torch.device("cuda:0"), paths[0])
         assert session_factory.restores_ltx_windows(config)
 
     def test_the_paths_are_checked_with_the_2x_pair_before_anything_loads(self, tmp_path):

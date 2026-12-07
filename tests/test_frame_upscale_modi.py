@@ -76,9 +76,9 @@ class _Worker:
 
 
 def _worker_pipeline(model, **overrides):
+    options = {"upscale_height": 1080, **overrides}
     return make_pipeline(
-        device=torch.device("cuda", 0), upscale_model=model, upscale_height=1080,
-        swiftvr_repo="sv", relayvsr_repo="rv", **overrides,
+        device=torch.device("cuda", 0), upscale_model=model, swiftvr_repo="sv", relayvsr_repo="rv", **options,
     )
 
 
@@ -180,12 +180,14 @@ def test_relayvsr_upscaling_writes_through_a_stream(tmp_path):
     paths = (tmp_path, tmp_path / "py", tmp_path / "weights")
 
     with patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths), \
+            patch("jasna.session_factory.relayvsr_wan_offload", return_value=True) as wan_offload, \
             patch("jasna.upscale.relayvsr.RelayvsrWorker", _Worker):
         writer = pipeline._frame_writer(_Writer(), metadata)
 
     assert isinstance(writer, StreamUpscaleWriter)
     worker = pipeline._session.upscale_worker
     assert (worker.kwargs["scale"], worker.kwargs["window_size"]) == (2, 12)
+    assert worker.kwargs["wan_offload"] is True and wan_offload.call_args.args[2] == tmp_path
 
 
 def test_a_worker_upscaler_leaves_a_video_that_is_tall_enough_alone():
@@ -203,7 +205,7 @@ def test_the_settings_tag_records_the_worker_upscaler():
     swiftvr = _upscale_settings(session_config(upscale_model="swiftvr", upscale_height=720, upscale_swiftvr_tile=0.8))
     assert (swiftvr["model"], swiftvr["height"], swiftvr["tile"], swiftvr["window"]) == ("swiftvr", 720, 0.8, 89)
     relayvsr = _upscale_settings(session_config(upscale_model="relayvsr"))
-    assert (relayvsr["window_size"], relayvsr["wan_weights"]) == (16, "fp8")
+    assert (relayvsr["window_size"], relayvsr["wan_weights"], relayvsr["wan_offload"]) == (16, "fp8", "auto")
 
 
 def test_a_worker_upscale_writer_offers_its_gpu_turn_and_holds_it_while_the_worker_runs():
@@ -259,33 +261,126 @@ def _gpu_bytes(gib):
     return patch("torch.cuda.get_device_properties", return_value=SimpleNamespace(total_memory=gib << 30))
 
 
+class _Upscaler:
+    def __init__(self, worker, device, **kwargs):
+        self.kwargs = kwargs
+
+
+_GIB = 2**30
+
+
 @pytest.mark.parametrize(
-    ("model", "kv_cache", "gib", "expected"),
-    [("ltx", "auto", 16, "cpu"), ("ltx", "auto", 24, "auto"), ("ltx", "gpu", 16, "gpu"), ("basicvsrpp", "auto", 16, "auto")],
+    ("options", "height", "reserve_gib"),
+    [
+        # 0.75 GiB, 450 bytes per output pixel and 1 GiB kept free; beside LTX the decode of a window on top.
+        ({}, 1080, 1.75 + 450 * 1440 * 1080 / _GIB),
+        ({}, 2160, 1.75 + 450 * 2880 * 2160 / _GIB),
+        ({"restoration_model_name": "ltx", "ltx_large_canvas": False}, 1080, 4.25 + 450 * 1440 * 1080 / _GIB),
+        ({"restoration_model_name": "ltx", "ltx_large_canvas": True}, 1080, 8.75 + 450 * 1440 * 1080 / _GIB),
+    ],
 )
-def test_relayvsr_beside_ltx_keeps_its_kv_cache_in_host_memory_on_a_small_card(tmp_path, model, kv_cache, gib, expected):
-    pipeline = _worker_pipeline("relayvsr", restoration_model_name=model, relayvsr_kv_cache=kv_cache)
+def test_relayvsr_is_told_what_the_restoration_still_takes_when_a_video_begins(tmp_path, options, height, reserve_gib):
+    pipeline = _worker_pipeline("relayvsr", upscale_height=height, **options)
     paths = (tmp_path, tmp_path / "py", tmp_path / "weights")
 
     with patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths), \
-            patch("jasna.upscale.relayvsr.RelayvsrWorker", _Worker), _gpu_bytes(gib):
-        pipeline._frame_writer(_Writer(), video_metadata(video_width=640, video_height=480))
+            patch("jasna.session_factory.relayvsr_wan_offload", return_value=False), \
+            patch("jasna.upscale.relayvsr.RelayvsrWorker", _Worker), \
+            patch("jasna.upscale.relayvsr.RelayvsrStreamUpscaler", _Upscaler):
+        writer = pipeline._frame_writer(_Writer(), video_metadata(video_width=640, video_height=480))
 
-    assert pipeline._session.upscale_worker.kwargs["kv_cache"] == expected
+    assert writer._upscaler.kwargs["reserve_bytes"] == pytest.approx(reserve_gib * _GIB, abs=1)
+    # The place of the cache is the worker's to decide: nothing is forced beside LTX.
+    assert pipeline._session.upscale_worker.kwargs["kv_cache"] == "auto"
+
+
+def _relayvsr_checkout(tmp_path, *, streaming):
+    session = tmp_path / "refvsr_inference" / "runtime" / "session.py"
+    session.parent.mkdir(parents=True)
+    session.write_text(f"def build_stream({'*, wan_offload=False' if streaming else ''}): ...\n", encoding="utf-8")
+    return tmp_path
+
+
+def _wan_offload(tmp_path, *, gib=16, free_gib=32, streaming=True, capability=(12, 0), device="cuda", **config):
+    from types import SimpleNamespace
+
+    from factories import session_config
+    from jasna.session_factory import relayvsr_wan_offload
+
+    repo = _relayvsr_checkout(tmp_path, streaming=streaming)
+    with _gpu_bytes(gib), patch("torch.cuda.get_device_capability", return_value=capability), \
+            patch("psutil.virtual_memory", return_value=SimpleNamespace(available=free_gib << 30)):
+        return relayvsr_wan_offload(session_config(upscale_model="relayvsr", **config), torch.device(device), repo)
 
 
 @pytest.mark.parametrize(
-    ("model", "restoration", "height", "gib", "warns"),
-    [("relayvsr", "ltx", 2160, 16, True), ("relayvsr", "ltx", 1080, 16, False), ("relayvsr", "ltx", 2160, 24, False),
-     ("relayvsr", "basicvsrpp", 2160, 16, False), ("swiftvr", "ltx", 2160, 16, False)],
+    ("options", "expected"),
+    [
+        ({}, True),  # a shared 16 GB card, a checkout with the option, free host memory
+        ({"gib": 24}, False),
+        ({"streaming": False}, False),
+        ({"free_gib": 8}, False),  # the fp8 weights lock 4.1 GiB: twice that has to be free
+        ({"free_gib": 9}, True),
+        ({"free_gib": 16, "relayvsr_wan_weights": "bf16"}, False),  # 8.1 GiB
+        ({"free_gib": 16, "capability": (8, 6)}, False),  # no FP8 on this GPU: the weights run as bf16
+        ({"device": "cpu"}, False),
+        ({"relayvsr_wan_offload": "off"}, False),
+        ({"relayvsr_wan_offload": "on", "gib": 24, "free_gib": 2}, True),
+    ],
 )
-def test_an_ltx_job_warns_before_a_relayvsr_upscale_known_not_to_fit(model, restoration, height, gib, warns):
+def test_relayvsr_streams_its_weights_where_it_shares_a_small_card(tmp_path, options, expected):
+    assert _wan_offload(tmp_path, **options) is expected
+
+
+def test_forced_weight_streaming_names_what_it_lacks(tmp_path):
+    with pytest.raises(RuntimeError, match="needs a RelayVSR checkout with weight streaming"):
+        _wan_offload(tmp_path / "old", relayvsr_wan_offload="on", streaming=False)
+    with pytest.raises(ValueError, match="needs a CUDA device"):
+        _wan_offload(tmp_path / "cpu", relayvsr_wan_offload="on", device="cpu")
+
+
+def test_forced_weight_streaming_is_checked_before_the_restoration_runs(tmp_path):
+    from jasna import cli_modi
+
+    repo = _relayvsr_checkout(tmp_path / "old", streaming=False)
+    paths = (repo, tmp_path / "py", tmp_path / "weights")
+    argv = ["--upscale", "relayvsr", "--relayvsr-repo", str(repo), "--relayvsr-wan-offload"]
+    with patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths):
+        cli_modi.check_job_options(_job_args(*argv, "auto"), restoration_backend="basicvsrpp")
+        with pytest.raises(RuntimeError, match="needs a RelayVSR checkout with weight streaming"):
+            cli_modi.check_job_options(_job_args(*argv, "on"), restoration_backend="basicvsrpp")
+
+
+@pytest.mark.parametrize(
+    ("model", "restoration", "source", "height", "gib", "streaming", "warns"),
+    [
+        ("relayvsr", "ltx", (640, 480), 2160, 16, False, True),  # 4x: 2560x1920
+        ("relayvsr", "ltx", (1920, 1080), 2160, 16, False, True),  # 2x: 3840x2160
+        ("relayvsr", "ltx", (640, 480), 1080, 16, False, False),  # 1280x960 fitted
+        ("relayvsr", "ltx", (640, 480), 2160, 16, True, False),  # the weights are streamed
+        ("relayvsr", "ltx", (1920, 1080), 2160, 16, True, False),
+        ("relayvsr", "ltx", (640, 480), 2160, 24, False, False),
+        ("relayvsr", "basicvsrpp", (640, 480), 2160, 16, False, False),
+        ("swiftvr", "ltx", (640, 480), 2160, 16, False, False),
+    ],
+)
+def test_an_ltx_job_warns_before_a_relayvsr_upscale_known_not_to_fit(
+    tmp_path, model, restoration, source, height, gib, streaming, warns
+):
+    from types import SimpleNamespace
+
     from factories import session_config
     from jasna.session_factory import worker_upscale_ltx_warning
     from jasna.upscale import upscaled_size
 
     config = session_config(upscale_model=model, upscale_height=height, restoration_model_name=restoration)
-    with _gpu_bytes(gib):
-        warning = worker_upscale_ltx_warning(config, torch.device("cuda", 0), (640, 480), upscaled_size(640, 480, height))
+    paths = (_relayvsr_checkout(tmp_path, streaming=streaming), tmp_path / "py", tmp_path / "weights")
+    with _gpu_bytes(gib), patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths), \
+            patch("torch.cuda.get_device_capability", return_value=(12, 0)), \
+            patch("psutil.virtual_memory", return_value=SimpleNamespace(available=32 << 30)):
+        warning = worker_upscale_ltx_warning(config, torch.device("cuda", 0), source, upscaled_size(*source, height))
 
     assert (warning is not None) == warns
+    if warns:
+        generated = "2560x1920" if source == (640, 480) else "3840x2160"
+        assert generated in warning and "--relayvsr-wan-offload on" in warning

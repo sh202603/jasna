@@ -217,6 +217,8 @@ class SessionConfig:
     relayvsr_wan_weights: str = "fp8"
     relayvsr_kv_cache: str = "auto"
     relayvsr_kv_cache_dtype: str = "native"
+    # "auto", "on", "off": resolved per job by ``session_factory.relayvsr_wan_offload``.
+    relayvsr_wan_offload: str = "auto"
     # +modi: ``upscale_model`` "swiftvr" (the worker options are the ``swiftvr_*`` and
     # ``relayvsr_*`` fields above, which no secondary restoration uses in such a job).
     upscale_swiftvr_tile: float = UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS
