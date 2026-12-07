@@ -8,6 +8,8 @@ modi 独自。factories.py の ``cli_args`` / ``cli_environment`` / ``session_co
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -205,3 +207,10 @@ class TestSession:
         for name in ("wan_x2.safetensors", "flash_x2.safetensors"):
             (repo / "weights" / name).touch()
         session_factory._validate_window_restorer(config)
+
+        # Forced weight streaming is checked here too, not when the compose pass starts.
+        forced = replace(config, relayvsr_wan_offload="on")
+        with pytest.raises(RuntimeError, match="needs a RelayVSR checkout with weight streaming"):
+            session_factory._validate_window_restorer(forced)
+        (repo / "refvsr_inference" / "runtime" / "session.py").write_text("def build_stream(*, wan_offload=False): ...\n")
+        session_factory._validate_window_restorer(forced)

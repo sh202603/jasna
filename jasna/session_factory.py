@@ -711,7 +711,11 @@ def _validate_window_restorer(refined: SessionConfig) -> None:
             refined.swiftvr_repo, refined.swiftvr_python, refined.swiftvr_model_dir, mode="swiftvr-inline"
         )
     elif refined.secondary_restoration == "relayvsr":
-        _relayvsr_paths(refined)
+        repo = _relayvsr_paths(refined)[0]
+        if refined.relayvsr_wan_offload == "on":
+            from jasna.restorer.relayvsr_common import require_wan_offload
+
+            require_wan_offload(repo)
     else:
         from jasna.restorer.swiftvr_distill_model import resolve_swiftvr_distill_model_path
 
