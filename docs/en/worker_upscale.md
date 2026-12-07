@@ -506,7 +506,7 @@ Windows 11, the same RTX 5080 16 GB (dual boot with Linux), 64 GB of host memory
 and a 1920x1080 clip of 899 frames. LTX runs kukkiri's weights on the native block. Every case
 was measured once (for BasicVSR++ at 1620x1080 without weight streaming, the second run). The
 whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and includes the desktop
-(1.6 to 1.8 GiB). In the LTX rows it is the peak of the whole run, the denoise included.
+(1.6 to 1.8 GiB, 1.2 GiB for the `bf16` row). In the LTX rows it is the peak of the whole run, the denoise included.
 
 | Primary | Output | Without weight streaming | With weight streaming (default) |
 |---|---|---|---|
@@ -519,8 +519,15 @@ whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and incl
 | LTX (768 px windows), `--secondary-restoration relayvsr` | 1920×1080 | refused at startup | 153.9 s, 15.0 GiB |
 | BasicVSR++, `bf16` weights | 1620×1080 | 53.0 s, 13.7 GiB | 52.5 s, 8.0 GiB |
 
-- **The time does not change.** The pairs differ by 2% at most. The runs take 10 to 20% longer
-  than on Linux, with and without weight streaming alike.
+- **The time does not change.** The pairs differ by 2% at most. The runs take 12 to 20 seconds
+  (8 to 33%) longer than the Linux runs of the same clips, with and without weight streaming
+  alike.
+- **The outputs through jasna are equal too.** Of the eight pairs with and without weight
+  streaming, seven have bit-identical encoded video streams (the `bf16` pair even though its K/V
+  cache sat in different places). Only the LTX pair at 3240x2160 differs, by a PSNR of 48 to 55 dB
+  in every frame. The output of LTX can come out as one of two variants from run to run of the
+  same command, and the difference here is of that size, so it is not attributed to weight
+  streaming (not confirmed by repeating the same condition).
 - **Locking the memory works on Windows too.** The warning about streaming from pageable memory
   never appeared. The identity check of the worker alone (the four configurations of Linux) gave
   equal hashes for all frames as well.
@@ -528,7 +535,11 @@ whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and incl
   memory on Linux; the startup warning still appears. The K/V cache went to host memory and the
   peak, 15.2 GiB, is close to the limit.
 - **Where the K/V cache went.** LTX at 1620x1080 without weight streaming had it on the GPU (in
-  host memory on Linux). The other rows match Linux.
+  host memory on Linux). The other rows match Linux. The free VRAM the worker read was 2.2 to
+  3.2 GiB higher than in the Linux runs of the same clips, though (13.8 GiB at 3240x2160 with
+  weight streaming, 10.6 to 11.6 GiB on Linux). The desktop holds more on Windows, so the reading
+  on Windows may leave out what jasna itself uses. If so, a cache of a size that goes to host
+  memory on Linux stays on the GPU on Windows.
 - 768 px windows with `--secondary-restoration relayvsr` without weight streaming, and `on` with
   an old checkout, were refused at startup with the same messages as on Linux. `auto` with an old
   checkout kept the weights on the GPU and finished.
@@ -543,6 +554,9 @@ whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and incl
 - The `bf16` weights beside LTX (only one BasicVSR++ case, measured on Windows).
 - A system where the OS refuses to lock the memory.
 - `auto` turning weight streaming off because host memory is short.
+- Whether the free VRAM the worker reads on Windows includes what other processes use, and a
+  run at an in-between output where the K/V cache rule would then be too lenient (LTX with 720p
+  input to 1440p, for example).
 
 The user looked at the two outputs that weight streaming made possible (LTX from 1920x1080 to
 3840x2160, and 768 px windows redrawn with `--secondary-restoration relayvsr`) and found nothing
