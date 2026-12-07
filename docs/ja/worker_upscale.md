@@ -119,7 +119,7 @@ RTX 5060 Ti で 1080p を 2160p にする場合、既定の設定で毎秒約 1.
 
 RelayVSR は jasna と別の torch（2.10、CUDA 12.8）に固定されているので、自分の venv で動かす。
 
-1. fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）を clone する。上流には jasna が使う `build_stream()` と 2 倍の重みの対応が無い。
+1. fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）を clone する。上流には jasna が使う `build_stream()` と 2 倍の重みの対応が無い。重みの先読み（`--relayvsr-wan-offload`）は 2026-12-06 の `d21ecae` 以降に入っているので、それより前の checkout は `git pull` で更新する。
 2. checkout の中で `uv sync --locked --extra cu128` を実行する。
 3. 重みを `weights/` に置く。倍率ごとに別の組で、使う倍率の組だけあればよい。
 
@@ -135,15 +135,17 @@ RelayVSR は jasna と別の torch（2.10、CUDA 12.8）に固定されている
 | `--relayvsr-weights-dir` | `<repo>/weights` | 重みの置き場所。 |
 | `--relayvsr-window-size` | `16` | キーフレームの間隔 + 1。大きいほど速いが、動きの速い場面で入力から離れやすい。 |
 | `--relayvsr-wan-weights` | `fp8` | `fp8`、`bf16`。`fp8` は RTX 40 以降が要り、使えなければ警告して `bf16` で動く。`bf16` は RelayVSR の基準の出力になる。 |
-| `--relayvsr-kv-cache` | `auto` | `auto`、`gpu`、`cpu`。Wan の K/V キャッシュの置き場所。 |
+| `--relayvsr-kv-cache` | `auto` | `auto`、`gpu`、`cpu`。Wan の K/V キャッシュの置き場所。`auto` は、jasna が動画の開始後に使う VRAM を残して収まるときだけ GPU に置く。 |
 | `--relayvsr-kv-cache-dtype` | `native` | `native`、`int8`。`int8` はキャッシュを半分にし、出力がわずかに変わる。 |
+| `--relayvsr-wan-offload` | `auto` | `auto`、`on`、`off`。Wan の重みをホストメモリに置き、GPU へ先読みで送る（「[重みの先読み](#重みの先読み--relayvsr-wan-offload)」）。出力は変わらず、worker の VRAM が減る。 |
 
 ### RelayVSR の仕組み
 
 - **状態は動画全体で続く**：RelayVSR は Wan の K/V キャッシュを動画の最後まで持ち続ける。SwiftVR のように動画を窓へ切り直すと文脈を捨てることになるので、タイルも窓の重ねもクロスフェードも使わず、フレームを 1 枚ずつ順に渡す。
 - **出力は遅れて出る**：フレームは、その後ろのキーフレームができてから出力される。最初は 16 フレームを読んでから 16 フレームがまとめて出て、以後は 15 フレームごとに 15 フレームが出る（`--relayvsr-window-size 16` のとき）。jasna 側の writer（`jasna/upscale/stream_writer.py`）は、まだ出てきていないフレームの pts を順に持っておく。
 - **倍率**：RelayVSR は 2 倍か 4 倍しか出せず、倍率は重みの組で決まる。選び方は SwiftVR と同じで、目標の高さが入力の 2.5 倍以下なら 2 倍、それを超えれば 4 倍で生成し、端数は bicubic のリサイズで合わせる。
-- **メモリは生成する画素数で決まる**：支配的なのは K/V キャッシュで、2160p を生成するとき bf16 で約 12 GB になる。`auto` は動画の開始時に GPU の空きを見て、収まらなければホストメモリに置く（出力は同じで、キーフレームが遅くなる）。
+- **メモリは生成する画素数で決まる**：支配的なのは K/V キャッシュで、2160p を生成するとき bf16 で約 12 GB になる。`auto` は動画の開始時に GPU の空きを見て、収まらなければホストメモリに置く（出力は同じである）。
+- **K/V キャッシュの置き場所は jasna の取り分を引いて決める**：worker が空きを見るのは動画の先頭で、その後に jasna 側で増える VRAM（エンコーダー、出力フレーム、LTX では window のデコード）は見えない。そこで jasna が動画ごとにその見込みを worker へ渡し、worker はキャッシュがその分を残して収まるときだけ GPU に置く。見込みは実測から決めた値で、出力の画素数に比例する分と、LTX のデコードの分（512 px の window で 2.5 GiB、768 px で 7.0 GiB）に 1 GiB の余裕を足す。`gpu` と `cpu` を明示したときは、この判定をしない。
 - **2160p を超える生成**：720p から 2160p は 4 倍で 5120×2880 を生成して縮める。1440p から 2160p も 2 倍で同じ大きさになる。キャッシュは 2160p の約 1.8 倍になるので、該当する動画では開始時に警告を表示する。この組み合わせは実測していない。
 
 worker（`jasna/restorer/relayvsr_frame_worker.py`）は RelayVSR venv で 1 回だけ起動し、フォルダ入力では全動画で使い回す。
@@ -260,7 +262,11 @@ LTX では、worker は compose パスで LTX window の VAE デコードと同�
 両方のピークが重なると 16 GB では足りないので、次の 2 つを行う。
 
 - **交互に使う**：window のデコードと worker の処理は同時に走らない。デコードは終わるたびに確保した VRAM を返す（`jasna/ltx/compose_pass.py` の `share_gpu_turn`）。
-- **RelayVSR の K/V キャッシュ**：`--relayvsr-kv-cache auto` は、VRAM が 20 GB 未満のカードではホストメモリに置く。worker は動画の先頭で置き場所を決めるが、その時点では後のデコードが使う VRAM が見えないためである。`gpu` を明示すれば GPU に置く。
+- **RelayVSR の K/V キャッシュ**：worker は動画の先頭で置き場所を決めるが、その時点では後のデコードが使う VRAM が見えない。`--relayvsr-kv-cache auto` では、jasna がデコードの分を見込みとして worker に渡し、worker はその分を残して収まるときだけ GPU に置く（「[RelayVSR の仕組み](#relayvsr-の仕組み)」）。`gpu` を明示すれば GPU に置く。
+- **RelayVSR の重みの先読み**：VRAM が 20 GB 未満のカードでは、既定で Wan の重みをホストメモリから先読みで送る。worker が持つ VRAM が減り、下の表で失敗している組み合わせも完走する（「[重みの先読み](#重みの先読み--relayvsr-wan-offload)」）。
+
+以下の表は、先読みと K/V キャッシュの見込みを入れる前（`0.12.4+modi`）の実測である。
+当時は 20 GB 未満のカードで K/V キャッシュを常にホストメモリに置いていた。
 
 同じ機材と素材、一次は kukkiri の重みの LTX（512 px の window が 22 個）、2026-11-28。
 
@@ -273,8 +279,8 @@ LTX では、worker は compose パスで LTX window の VAE デコードと同�
 | `relayvsr` | 2880×2160 | 失敗 | | 15.4 GiB |
 
 - 「なし」のピークは denoise のもので、LTX は空いている VRAM を transformer のブロックの常駐に使う。
-- `relayvsr` の 2160p（4 倍、2560×1920 を生成）は、481 フレーム目で jasna 側が OOM になった。その時点で jasna が 6.1 GiB、worker が 6.9 GiB を使っていた。この組み合わせは開始時に警告を出す。高さを下げて 2 倍にするか、`swiftvr` を使うか、`--restoration-model-name none` で 2 パスに分ける。
-- 上の 2 つの対策を入れる前は、`relayvsr` の 1080p だけが完走し、他の 3 ケースは OOM で失敗した。
+- `relayvsr` の 2160p（4 倍、2560×1920 を生成）は、481 フレーム目で jasna 側が OOM になった。その時点で jasna が 6.1 GiB、worker が 6.9 GiB を使っていた。重みを GPU に置いたまま 2560×1920 以上を生成する組み合わせは、開始時に警告を出す。先読みを有効にするか、高さを下げるか、`swiftvr` を使うか、`--restoration-model-name none` で 2 パスに分ける。
+- 交互に使う仕組みと K/V キャッシュのホストメモリ置きを入れる前は、`relayvsr` の 1080p だけが完走し、他の 3 ケースは OOM で失敗した。
 - この機材では、768 px の window（`--ltx-large-canvas`）と画質は測っていない。1080p 入力と 768 px の window の Windows での実測は「[Windows の実測](#windows-の実測)」にある。
 
 #### 長尺の実績
@@ -296,16 +302,86 @@ LTX の window は 512 px が 2,053 個で、native blocks はビルドせず `t
 - GPU 全体のピークは jasna のログで 14,253 MiB（13.9 GiB）だった。同じ 1280×960 を生成する短い計測（上の表の 1080p 出力、14.0 GiB）と同じ水準で、長さに応じて増えてはいない。
 - RelayVSR が動く compose が、全体の 62% を占めた。
 
+## 重みの先読み（`--relayvsr-wan-offload`）
+
+RelayVSR の worker は、Wan の重みを GPU に常駐させる。
+先読みを有効にすると、重みをホストメモリに固定して置き、あるブロックの計算中に次のブロックを GPU へ送る。
+GPU に載る重みは 2 ブロック分だけになり、出力は変わらない。
+`--upscale relayvsr` と `--secondary-restoration relayvsr` の両方に効く。
+
+| 値 | 動作 |
+|---|---|
+| `auto`（既定） | VRAM が 20 GB 未満の GPU で、checkout が先読みに対応し、ホストメモリの空きが固定する量の 2 倍以上あるときに有効にする。満たさないときは重みを GPU に置いて動き、理由をログに出す。 |
+| `on` | 常に有効にする。checkout が対応していなければ起動時にエラーになる。 |
+| `off` | 重みを GPU に置く。 |
+
+- **固定するホストメモリ**：`fp8` で 4.1 GiB、`bf16` で 8.1 GiB。worker が動画と動画の間に持つ VRAM は、`fp8` で 4.9 GiB から 1.2 GiB、`bf16` で 8.9 GiB から 1.5 GiB になる。
+- **読込時のピークも下がる**：重みを GPU に置く場合、worker は読込の間に 9〜10 GiB を使う。先読みでは 1.5 GiB 以内だった（0.5 秒ポーリング）。
+- **固定を拒否されたとき**：OS がメモリの固定を拒否すると、警告を出してページング可能なメモリから送る。出力は同じで、キーフレームが約 2 倍遅くなる（RelayVSR 側の実測）。
+- **`auto` が 20 GB 以上で無効な理由**：その大きさのカードでの同居を測っていないためである。`on` で有効にできる。
+
+### 先読みの実測
+
+Linux、RTX 5080 16 GB、ホストメモリ 64 GB、2026-12-07、`0.13.0+modi`、RelayVSR fork `d21ecae`。
+入力は「[同居の実測](#同居の実測)」と同じ 640×480 の 1,950 フレームと、1920×1080 の 899 フレームである。
+LTX は kukkiri の重みで、window は 512 px（22 個と 9 個）である。
+worker の設定は既定値（`fp8`）で、先読みなしは `--relayvsr-wan-offload off` を付けた。
+各ケースを 2〜3 回測り、表には最小と最大を書く。
+GPU 全体のピークは `nvidia-smi` の 0.5 秒ポーリングの最大値で、デスクトップの常駐（0.8〜1.2 GiB）を含む。
+LTX の行のピークは worker が起動した後（compose パス）のものである。denoise のピークは 13.4〜13.6 GiB で、先読みの有無で変わらない。
+
+| 一次 | 入力 | 出力 | 先読みなし | 先読みあり（既定） |
+|---|---|---|---|---|
+| BasicVSR++ | 640×480 | 1440×1080 | 64.5〜65.3 秒、11.5〜11.6 GiB | 65.3〜66.0 秒、7.2〜7.6 GiB |
+| BasicVSR++ | 640×480 | 2880×2160 | 210.0〜213.1 秒、12.7〜12.9 GiB | 212.0〜212.4 秒、8.8〜9.0 GiB |
+| LTX | 640×480 | 1440×1080 | 125.6〜151.3 秒、12.2〜12.3 GiB | 126.0〜126.4 秒、9.7〜9.9 GiB |
+| LTX | 640×480 | 2880×2160 | 271.1〜271.4 秒、14.6〜14.8 GiB | 272.4〜273.3 秒、10.9〜11.1 GiB |
+| LTX | 1920×1080 | 3840×2160 | 失敗（OOM、2 回とも） | 200.3〜201.0 秒、12.8〜13.0 GiB |
+| LTX、`--secondary-restoration relayvsr` | 640×480 | 640×480 | 127.5〜129.1 秒、12.2〜12.5 GiB | 129.3〜131.1 秒、7.2 GiB |
+
+- **時間は変わらない**：完走したケースの差は 2% 以内だった。LTX の 1080p の 151.3 秒は 1 回目だけの値で、2 回目は 125.6 秒である。
+- **1080p 入力の LTX と 2160p が通る**：先読みなしは 2 回とも compose パスで OOM になった。「[Windows の実測](#windows-の実測)」で Linux だけ失敗すると書いた組み合わせである。
+- **出力は画素単位で同じである**：worker を直接動かし、10 本の動画（2 倍 3 本、4 倍 1 本、512×512 の 24 フレーム 6 本）を続けて流した。`fp8` と `bf16`、K/V キャッシュの `auto`、`cpu`、`int8` の 4 通りを 2 回ずつ測り、先読みの有無で全フレームのハッシュが一致した。jasna を通した出力同士は比べていない。
+- **短い動画は少し遅くなる**：同じ検証で、512×512 の 24 フレームは `fp8` で 0.70 秒から 0.73 秒、`bf16` で 0.84 秒から 0.97 秒になった。倍率が変わるときの重みの読み直しは約 1 秒延びた。
+- **ホストメモリ**：worker の常駐メモリのピークは、K/V キャッシュがホストメモリにあるケースで固定した重みの分だけ増えた（2880×2160 で 9.4 GiB から 13.5 GiB）。3840×2160 では 18.2 GiB だった。K/V キャッシュが GPU にあるケースでは 8.2〜8.8 GiB から 6.7 GiB に減った。
+- **K/V キャッシュの置き場所**：既定の先読みありでは、1440×1080 の 2 行が GPU、2160p の 3 行がホストメモリ、二次復元の行が GPU だった。置き場所を変えても時間は変わらなかった。BasicVSR++ の 1080p は GPU で 65.3〜66.0 秒、`--relayvsr-kv-cache cpu` で 65.6 秒（ピーク 5.6 GiB）、LTX の 1080p は GPU で 126.0〜126.4 秒、ホストメモリで 126.9〜127.1 秒（ピーク 7.9 GiB）である。
+- **jasna の取り分を引く判定の効果**：この判定を入れる前は、BasicVSR++ の 2880×2160 で `auto` が K/V キャッシュを GPU に置き、GPU 全体のピークが 14.9〜15.3 GiB に上がった（211.0〜211.6 秒）。判定を入れた後はホストメモリに置かれ、表の 8.8〜9.0 GiB になった。本機では、K/V キャッシュを GPU に置いて速くなるケースは無かった。
+
+### ほかのプログラムが VRAM を使っているとき
+
+2026-11-28 の失敗（「[LTX 一次との同居](#ltx-一次との同居)」）は、デスクトップの常駐が約 2.3 GiB の状態で起きた。
+今回は常駐が 0.8〜1.2 GiB で、その条件では先読みなしでも LTX の 2880×2160 が完走した（上の表）。
+そこで、別のプロセスに 1.8 GiB を持たせて常駐を 2.9 GiB にし、同じケースを 1 回ずつ測った。
+
+| ケース | 先読みなし | 先読みあり（既定） |
+|---|---|---|
+| LTX、640×480 を 2880×2160 | 失敗（OOM） | 274.8 秒、13.0 GiB |
+| LTX、1920×1080 を 3840×2160 | 測っていない | 202.2 秒、14.9 GiB |
+| BasicVSR++、640×480 を 2880×2160 | 測っていない | 215.5 秒、10.8 GiB |
+| LTX（768 px の window）、`--secondary-restoration relayvsr`、1920×1080 | 失敗（OOM） | 134.4 秒、15.3 GiB |
+
+- 先読みなしの 2 件は、どちらも compose パスの開始から 12 秒以内に jasna 側が OOM になった。その時点で worker は 5.0 GiB（768 px の window）と 7.1 GiB（2880×2160）、jasna は window のデコードで 7.8 GiB と 5.6 GiB を使っていた。
+- **768 px の window と `--secondary-restoration relayvsr`**：この組み合わせは 20 GB 未満の GPU で起動を拒否していた。先読みが有効なときは通すようにした（先読みが無効なら従来どおり拒否する）。常駐が 0.8〜1.2 GiB のときは 134.2〜135.5 秒、ピーク 14.5〜14.6 GiB だった（3 回）。window のデコードは空いている VRAM を使うので、ピークは上限に近い。
+- 3840×2160 を生成する行のピークは 14.9 GiB で、16 GB のカードの上限まで 1 GiB である。常駐がこれより大きい環境では測っていない。
+
+### 測っていないもの
+
+- Windows。RelayVSR 側の先読みは Windows でも検証されているが、jasna を通した実行は Linux だけである。
+- VRAM が 8〜12 GB のカードと、20 GB 以上のカード。
+- `bf16` の重みでの jasna を通した実行（worker 単体の一致検証だけ）。
+- OS がメモリの固定を拒否する環境。
+- 出力の目視。
+
 ## 挙動と制約
 
 - `--upscale swiftvr` と `--upscale relayvsr` は `--frame-generation` と併用できない（起動時エラー）。4K の生成器と worker の同居を測っていないためで、必要なら `--restoration-model-name none` で 2 回に分けて実行する。
 - 中断からの再開は無い。`swiftvr` や `relayvsr` の長時間ジョブを止めると最初からやり直しになる（RelayVSR の `--resume` は RelayVSR のコマンドの機能で、ここからは使えない）。
 - CLI のみで、GUI には出ない。
-- 上の実測は `0.12.4+modi` のものである。`0.13.0+modi` での再計測は [changes_vs_upstream.md の付録 B](changes_vs_upstream.md#付録-b-リベース履歴) に書く。
+- 「[重みの先読み](#重みの先読み--relayvsr-wan-offload)」より前の実測は `0.12.4+modi` のもので、先読みは入っていない。`0.13.0+modi` での再計測は [changes_vs_upstream.md の付録 B](changes_vs_upstream.md#付録-b-リベース履歴) に書く。
 
 ## 実装
 
-- `jasna/session_factory.py`：`worker_upscale_writer`（worker の起動と writer の組み立て）、`worker_upscale_ltx_warning`。`jasna/pipeline.py` の `_frame_writer` が出力段に入れる。
+- `jasna/session_factory.py`：`worker_upscale_writer`（worker の起動と writer の組み立て）、`worker_upscale_ltx_warning`、`relayvsr_wan_offload`（先読みを使うかの判定）、`relayvsr_reserve_bytes`（K/V キャッシュの判定に渡す jasna の取り分）。`jasna/pipeline.py` の `_frame_writer` が出力段に入れる。
 - `jasna/cli_modi.py`：`--upscale` の選択肢と `--upscale-swiftvr-*` の引数、起動時の検査（`_check_worker_upscale`）。
 - `jasna/upscale/clip_writer.py`：`ClipUpscaler` プロトコルと `ClipUpscaleWriter`（窓、重なり、クロスフェード）。
 - `jasna/upscale/swiftvr.py`：`SwiftvrWorker`（worker の起動と wire）、`SwiftvrClipUpscaler`、倍率の選択。
@@ -313,5 +389,5 @@ LTX の window は 512 px が 2,053 個で、native blocks はビルドせず `t
 - `jasna/upscale/stream_writer.py`：`StreamUpscaler` プロトコルと `StreamUpscaleWriter`（遅れて出るフレームと pts の対応）。
 - `jasna/upscale/relayvsr.py`：`RelayvsrWorker`（worker の起動と wire）、`RelayvsrStreamUpscaler`。
 - `jasna/restorer/relayvsr_frame_worker.py`：RelayVSR venv で動く worker。動画のフレームを stdin から読むジェネレーターとして `stream.frames()` に渡す。wire の定義はこのファイルの冒頭にある。
-- `jasna/restorer/relayvsr_common.py`：`--relayvsr-*` のパスの検査と、倍率ごとの重みの組。
+- `jasna/restorer/relayvsr_common.py`：`--relayvsr-*` のパスの検査、倍率ごとの重みの組、checkout が先読みに対応しているかの検査。
 - テスト：`tests/test_frame_upscale_modi.py`、`test_clip_upscale_writer.py`、`test_swiftvr_frame_worker.py`、`test_upscale_swiftvr.py`、`test_stream_upscale_writer.py`、`test_upscale_relayvsr.py`、`test_relayvsr_frame_worker.py`（いずれも CPU）。

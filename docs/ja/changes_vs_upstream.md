@@ -119,7 +119,7 @@ jasna --input in.mp4 --output out.mkv \
 - **出力に出ないフレームは渡しません。** 後ろの window の先頭 9 フレームは compose の重みが 0 で、decoder が色を崩すフレームでもあるので（`UNFUSED_LEAD_FRAMES`）、復元器の時間方向の文脈にも入れません。
 - **復元器は compose 段の間だけ存在します。** compose の開始時に読み込み（SwiftVR と RelayVSR は worker を起動）、終了時に閉じます。denoiser はその前に GPU から降りているので、LTX の transformer と worker は同居しません。
 - **window の decode と復元は交互に走ります。** 次の window の先行 decode が復元と重なると両方のピークが同時に載るため、復元の前に decode のキャッシュを解放し、復元の間は次の decode を待たせます。これが無いと 16 GB カードで SwiftVR が VRAM 不足になりました。
-- **検査**: 明示の `--swiftvr-scale 4` は拒否（LTX window は常に 2 倍）。`swiftvr-distill` で `--ltx-large-canvas` と `--swiftvr-distill-stabilize` の併用は拒否。`swiftvr-inline` / `relayvsr` と `--ltx-large-canvas` の併用は 20 GB 未満の GPU で拒否します（16 GB では 768 px window の decode と worker が同時に収まらず、どちらも VRAM 不足で落ちました）。`swiftvr-inline` と `relayvsr` は `--frame-generation` と `--upscale` を拒否します。SwiftVR / RelayVSR の checkout や重みの有無は、何も読み込む前に検査します。
+- **検査**: 明示の `--swiftvr-scale 4` は拒否（LTX window は常に 2 倍）。`swiftvr-distill` で `--ltx-large-canvas` と `--swiftvr-distill-stabilize` の併用は拒否。`swiftvr-inline` / `relayvsr` と `--ltx-large-canvas` の併用は 20 GB 未満の GPU で拒否します（16 GB では 768 px window の decode と worker が同時に収まらず、どちらも VRAM 不足で落ちました）。`relayvsr` は、重みの先読み（`--relayvsr-wan-offload`、20 GB 未満では既定で有効）が効いていれば通します（worker が持つ VRAM が 4.9 GiB から 1.2 GiB になり、16 GB で完走しました。[worker_upscale.md の「重みの先読み」](worker_upscale.md#重みの先読み--relayvsr-wan-offload)）。`swiftvr-inline` と `relayvsr` は `--frame-generation` と `--upscale` を拒否します。SwiftVR / RelayVSR の checkout や重みの有無は、何も読み込む前に検査します。
 - **speed profile**: budget 名に `+swiftvr-inline` / `+swiftvr-distill` / `+relayvsr` を付けます。初回は speed test の compose でも復元器が 1 回起動します。
 
 実測（Linux、RTX 5080 16 GB、2026-11-27、v0.12.4 ベース、kukkiri の重み、30 秒素材 2 本、各 9 window、`--cq 14`）。compose は LTX の compose 段の時間、VRAM はカード全体の最大（デスクトップ常駐約 2.1 GB を含む）、texture と揺れは二次復元なしの出力に対する比（LTX が元動画を変えた領域で測定）です。
@@ -214,11 +214,13 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 
 - **SwiftVR**（`--upscale swiftvr`）: フレームをタイルに、動画を 89 フレームの窓（16 フレーム重ね）に分け、1 つの窓の 1 つのタイルを 1 回の呼び出しにします。`--upscale-swiftvr-tile`（既定 1.25 メガピクセル）、`--upscale-swiftvr-window`（既定 89）。
 - **RelayVSR**（`--upscale relayvsr`）: フレームを順に 1 枚ずつ流し、K/V キャッシュを動画の終わりまで保ちます。fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR)（ブランチ `windows-support`）の checkout と重みが要ります（`--relayvsr-*`）。
+- **RelayVSR の重みの先読み**（`--relayvsr-wan-offload auto|on|off`、既定 `auto`、2026-12-07）: Wan の重みをホストメモリに固定して置き、計算の 1 ブロック先を GPU へ送ります。出力は画素単位で同じで、時間も変わらず（差は 2% 以内）、worker の VRAM が `fp8` で 3.7 GiB 減ります（ホストメモリを 4.1 GiB 固定）。`auto` は 20 GB 未満の GPU で、checkout が対応し（`d21ecae` 以降）、ホストメモリが空いているときに有効にします。16 GB の Linux で OOM になっていた「1080p 入力の LTX + 2160p」が完走するようになりました。LTX window の `--secondary-restoration relayvsr` にも効きます。
+- **RelayVSR の K/V キャッシュの置き場所**: `--relayvsr-kv-cache auto` は、jasna が動画の開始後に使う VRAM の見込み（出力の画素数と LTX のデコードから決める）を worker に渡し、その分を残して収まるときだけ GPU に置きます。「LTX 一次かつ 20 GB 未満ならホストメモリ」の固定の規則はこれに置き換えました。
 - **高さ**: upstream が v0.13.0 で `--upscale-height` を 480〜4320 の偶数に広げたので、`0.12.4+modi` が独自に足していた 720 はその範囲に含まれます。
-- **制約**: `--secondary-restoration`（`none` 以外）と `--frame-generation` は拒否します（worker が復元と同じ GPU に同居するため）。`--segments` と `--stream` は upstream の `--upscale` の規則で不可。GUI には出ません。LTX 一次では worker と window の decode が交互に走り（`share_gpu_turn`）、収まらない見込みの組み合わせは開始時に警告します。
+- **制約**: `--secondary-restoration`（`none` 以外）と `--frame-generation` は拒否します（worker が復元と同じ GPU に同居するため）。`--segments` と `--stream` は upstream の `--upscale` の規則で不可。GUI には出ません。LTX 一次では worker と window の decode が交互に走り（`share_gpu_turn`）、収まらない見込みの組み合わせ（RelayVSR の重みを GPU に置いたまま 2560×1920 以上を生成する）は開始時に警告します。
 - **復元済みの動画に後から掛ける**: `--restoration-model-name none` を使います。worker が復元と VRAM を分け合わないので、同居では 16 GB に収まらない組み合わせも通ります。
-- **コード**: `session_factory.worker_upscale_writer` / `worker_upscale_ltx_warning`、`cli_modi` の引数と検査、`jasna/upscale/{clip_writer,swiftvr,stream_writer,relayvsr}.py`、`jasna/restorer/{swiftvr_frame_worker,relayvsr_frame_worker,relayvsr_common}.py`。
-- **状態**: v0.12.4 ベースで Linux（RTX 5080）と Windows（RTX 5060 Ti、2026-11-28）で BasicVSR++ 一次と LTX 一次の完走を確認し、Windows の出力は利用者の目視で Linux と同等でした。v0.13.0 ベース（Linux、2026-12-06、RTX 5080）: 480p 890 フレームを 1080p へ、BasicVSR++ と同じ実行で `swiftvr` も `relayvsr` も 44 秒（カード全体のピーク 12.1 GB と 12.9 GB）。`--restoration-model-name none` で 1080p 300 フレームを 1440p へ、`swiftvr` が 93 秒、`relayvsr` が 63 秒。kukkiri の LTX + `relayvsr`（480p を 720p へ）は 67 秒、13.4 GB。`--frame-generation` との併用は起動時に拒否されます。出力の目視は未実施です。Windows（2026-12-06、RTX 5080）でも同じ 5 構成が完走しました: 480p から 1080p は `swiftvr` が 77 秒、`relayvsr` が 80 秒（カード全体のピーク 13.6 GB と 13.7 GB）、`none` での 1440p は 106 秒と 92 秒、kukkiri の LTX + `relayvsr` は 88 秒。frozen build は未検証。
+- **コード**: `session_factory.worker_upscale_writer` / `worker_upscale_ltx_warning` / `relayvsr_wan_offload` / `relayvsr_reserve_bytes`、`cli_modi` の引数と検査、`jasna/upscale/{clip_writer,swiftvr,stream_writer,relayvsr}.py`、`jasna/restorer/{swiftvr_frame_worker,relayvsr_frame_worker,relayvsr_common}.py`。
+- **状態**: v0.12.4 ベースで Linux（RTX 5080）と Windows（RTX 5060 Ti、2026-11-28）で BasicVSR++ 一次と LTX 一次の完走を確認し、Windows の出力は利用者の目視で Linux と同等でした。v0.13.0 ベース（Linux、2026-12-06、RTX 5080）: 480p 890 フレームを 1080p へ、BasicVSR++ と同じ実行で `swiftvr` も `relayvsr` も 44 秒（カード全体のピーク 12.1 GB と 12.9 GB）。`--restoration-model-name none` で 1080p 300 フレームを 1440p へ、`swiftvr` が 93 秒、`relayvsr` が 63 秒。kukkiri の LTX + `relayvsr`（480p を 720p へ）は 67 秒、13.4 GB。`--frame-generation` との併用は起動時に拒否されます。出力の目視は未実施です。Windows（2026-12-06、RTX 5080）でも同じ 5 構成が完走しました: 480p から 1080p は `swiftvr` が 77 秒、`relayvsr` が 80 秒（カード全体のピーク 13.6 GB と 13.7 GB）、`none` での 1440p は 106 秒と 92 秒、kukkiri の LTX + `relayvsr` は 88 秒。frozen build は未検証。RelayVSR の重みの先読みと K/V キャッシュの判定（2026-12-07）は Linux（RTX 5080）で 6 構成を先読みの有無で比べ、worker 単体でフレームのハッシュの一致を確認しました。Windows と出力の目視は未実施です。
 
 ---
 
@@ -273,7 +275,7 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 | `--frame-generation 4x`、`rife` バックエンド | ✗ | ✗ | 該当なし | ✓ | ✓ | ✓ | ✓ |
 | `--upscale swiftvr` / `relayvsr` | ✗ | ✗ | ✗（none） | 該当なし | ✓ | ✓（warn あり） | ✓ |
 
-補足: LTX 一次は upstream の規則で `--stream` 不可。`--upscale swiftvr` / `relayvsr` はどの二次復元とも併用できません。`rtx` フレーム生成バックエンドは compute capability 8.9 以上。`swiftvr-inline` / `relayvsr` と `--ltx-large-canvas` は 20 GB 未満の GPU で拒否。
+補足: LTX 一次は upstream の規則で `--stream` 不可。`--upscale swiftvr` / `relayvsr` はどの二次復元とも併用できません。`rtx` フレーム生成バックエンドは compute capability 8.9 以上。`swiftvr-inline` と `--ltx-large-canvas` は 20 GB 未満の GPU で拒否。`relayvsr` も、重みの先読み（`--relayvsr-wan-offload`）が効いていなければ拒否。
 
 ---
 

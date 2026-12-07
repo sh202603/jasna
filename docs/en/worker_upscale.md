@@ -155,7 +155,8 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
 
 1. Clone the fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR) (branch
    `windows-support`). Upstream has neither the `build_stream()` jasna calls nor the 2x
-   checkpoints.
+   checkpoints. Weight streaming (`--relayvsr-wan-offload`) is in the fork since `d21ecae` of
+   2026-12-06: update an older checkout with `git pull`.
 2. Run `uv sync --locked --extra cu128` in the checkout.
 3. Put the checkpoints into `weights/`. Each factor has its own pair; the pair of the factor you
    use is enough.
@@ -172,8 +173,9 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
 | `--relayvsr-weights-dir` | `<repo>/weights` | Where the checkpoints are. |
 | `--relayvsr-window-size` | `16` | Keyframe interval + 1. Larger is faster, and drifts further from the input where the motion is fast. |
 | `--relayvsr-wan-weights` | `fp8` | `fp8`, `bf16`. `fp8` needs an RTX 40 series or newer GPU; elsewhere the worker warns and runs `bf16`. `bf16` gives RelayVSR's reference output. |
-| `--relayvsr-kv-cache` | `auto` | `auto`, `gpu`, `cpu`. Where the Wan K/V cache lives. |
+| `--relayvsr-kv-cache` | `auto` | `auto`, `gpu`, `cpu`. Where the Wan K/V cache lives. `auto` puts it on the GPU only when it fits beside the VRAM jasna takes after the video has begun. |
 | `--relayvsr-kv-cache-dtype` | `native` | `native`, `int8`. `int8` halves the cache and changes the output slightly. |
+| `--relayvsr-wan-offload` | `auto` | `auto`, `on`, `off`. Keeps the Wan weights in host memory and streams them to the GPU ahead of the computation ([Weight streaming](#weight-streaming---relayvsr-wan-offload)). The output is the same and the worker takes less VRAM. |
 
 ### How RelayVSR runs
 
@@ -189,7 +191,14 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
   input, else 4x, and a bicubic resize covers the rest.
 - **Memory follows the generated pixels.** The K/V cache dominates: about 12 GB in bf16 when
   2160p is generated. `auto` looks at the free VRAM when the video starts and keeps the cache in
-  host memory when it does not fit (the same output, slower keyframes).
+  host memory when it does not fit (the same output).
+- **The place of the K/V cache leaves room for jasna.** The worker looks at the free VRAM at the
+  first frame of the video and cannot see what jasna takes after that (the encoder, the output
+  frames and, with LTX, the decode of the windows). So jasna tells the worker with every video
+  what it expects to take, and the worker puts the cache on the GPU only when it fits beside that.
+  The expectation comes from measurements: a part that grows with the output pixels, the decode
+  of an LTX window (2.5 GiB at 512 px, 7.0 GiB at 768 px) and 1 GiB to spare. An explicit `gpu`
+  or `cpu` skips this.
 - **Generating above 2160p.** 720p to 2160p generates 5120x2880 at 4x and shrinks it; 1440p to
   2160p generates the same size at 2x. The cache is about 1.8 times that of 2160p, so such a
   video gets a warning when it starts. These combinations have not been measured.
@@ -339,9 +348,18 @@ With LTX the worker shares the GPU with the VAE decode of the LTX windows in the
 
 - **They take turns.** No window decodes while the worker works, and a decode hands its VRAM back
   when it ends (`share_gpu_turn` in `jasna/ltx/compose_pass.py`).
-- **RelayVSR's K/V cache.** On a card with less than 20 GB, `--relayvsr-kv-cache auto` keeps it in
-  host memory: the worker decides at the start of the video, where it cannot see the VRAM the later
-  decodes take. An explicit `gpu` puts it on the GPU.
+- **RelayVSR's K/V cache.** The worker decides at the start of the video, where it cannot see the
+  VRAM the later decodes take. With `--relayvsr-kv-cache auto` jasna tells the worker what the
+  decodes will take, and the worker puts the cache on the GPU only when it fits beside that
+  ([How RelayVSR runs](#how-relayvsr-runs)). An explicit `gpu` puts it on the GPU.
+- **RelayVSR's weights are streamed.** On a card with less than 20 GB the Wan weights stay in host
+  memory by default and are streamed to the GPU. The worker takes less VRAM, and the combinations
+  that fail in the table below finish
+  ([Weight streaming](#weight-streaming---relayvsr-wan-offload)).
+
+The table below was measured before weight streaming and the expectation for the K/V cache
+(`0.12.4+modi`). At that time the K/V cache always went to host memory on a card with less than
+20 GB.
 
 Same machine and clip, LTX with kukkiri's weights as the primary (22 windows at 512 px), 2026-11-28.
 
@@ -355,10 +373,11 @@ Same machine and clip, LTX with kukkiri's weights as the primary (22 windows at 
 
 - The peak without upscaling is the denoise: LTX fills free VRAM with resident transformer blocks.
 - `relayvsr` at 2160p (4x, generating 2560x1920) ran out of memory in jasna at frame 481, with
-  6.1 GiB in jasna and 6.9 GiB in the worker. Such a job warns when it starts. Lower the height to
-  get 2x, use `swiftvr`, or split the job into two passes with `--restoration-model-name none`.
-- Before the two measures above only `relayvsr` at 1080p finished; the other three cases ran out of
-  memory.
+  6.1 GiB in jasna and 6.9 GiB in the worker. A job that generates 2560x1920 or more with the
+  weights on the GPU warns when it starts. Turn weight streaming on, lower the height, use
+  `swiftvr`, or split the job into two passes with `--restoration-model-name none`.
+- Before the turns and the K/V cache in host memory only `relayvsr` at 1080p finished; the other
+  three cases ran out of memory.
 - Not measured on this machine: 768 px windows (`--ltx-large-canvas`), picture quality. 1080p input
   and 768 px windows were measured on Windows, see [Measured on Windows](#measured-on-windows).
 
@@ -384,6 +403,111 @@ The stages are named as LTX's progress display names them.
   length.
 - The compose pass, where RelayVSR runs, took 62% of the time.
 
+## Weight streaming (`--relayvsr-wan-offload`)
+
+The RelayVSR worker keeps the Wan weights on the GPU. With weight streaming they stay in locked
+host memory, and while one block computes the next one is copied to the GPU. Only two blocks of
+weights are on the GPU at a time, and the output does not change. It applies to both
+`--upscale relayvsr` and `--secondary-restoration relayvsr`.
+
+| Value | What it does |
+|---|---|
+| `auto` (default) | On, when the GPU has less than 20 GB, the checkout has weight streaming and twice the host memory it locks is free. Otherwise the weights stay on the GPU and the log says why. |
+| `on` | Always on. A checkout without weight streaming is a startup error. |
+| `off` | The weights stay on the GPU. |
+
+- **Locked host memory.** 4.1 GiB with `fp8`, 8.1 GiB with `bf16`. What the worker holds on the
+  GPU between two videos drops from 4.9 GiB to 1.2 GiB with `fp8` and from 8.9 GiB to 1.5 GiB
+  with `bf16`.
+- **The peak while loading drops too.** With the weights on the GPU the worker takes 9 to 10 GiB
+  while it loads. With weight streaming it stayed within 1.5 GiB (polled every 0.5 seconds).
+- **When the lock is refused.** If the OS refuses to lock the memory, the worker warns and streams
+  from pageable memory. The output is the same and the keyframes take about twice as long
+  (measured in RelayVSR itself).
+- **Why `auto` is off from 20 GB up.** Sharing a card of that size has not been measured. `on`
+  turns it on.
+
+### Weight streaming measured
+
+Linux, RTX 5080 16 GB, 64 GB of host memory, 2026-12-07, `0.13.0+modi`, RelayVSR fork `d21ecae`.
+The inputs are the 640x480 clip of 1,950 frames from
+[Measured beside the restoration](#measured-beside-the-restoration) and a 1920x1080 clip of 899
+frames. LTX runs kukkiri's weights with 512 px windows (22 and 9 of them). The worker runs its
+defaults (`fp8`); the runs without weight streaming add `--relayvsr-wan-offload off`. Every case
+was measured two or three times, and the table gives the smallest and the largest value. The
+whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and includes the desktop
+(0.8 to 1.2 GiB). In the LTX rows it is the peak after the worker has started (the compose
+pass). The peak of the denoise is 13.4 to 13.6 GiB with and without weight streaming.
+
+| Primary | Input | Output | Without weight streaming | With weight streaming (default) |
+|---|---|---|---|---|
+| BasicVSR++ | 640×480 | 1440×1080 | 64.5 to 65.3 s, 11.5 to 11.6 GiB | 65.3 to 66.0 s, 7.2 to 7.6 GiB |
+| BasicVSR++ | 640×480 | 2880×2160 | 210.0 to 213.1 s, 12.7 to 12.9 GiB | 212.0 to 212.4 s, 8.8 to 9.0 GiB |
+| LTX | 640×480 | 1440×1080 | 125.6 to 151.3 s, 12.2 to 12.3 GiB | 126.0 to 126.4 s, 9.7 to 9.9 GiB |
+| LTX | 640×480 | 2880×2160 | 271.1 to 271.4 s, 14.6 to 14.8 GiB | 272.4 to 273.3 s, 10.9 to 11.1 GiB |
+| LTX | 1920×1080 | 3840×2160 | failed (out of memory, both times) | 200.3 to 201.0 s, 12.8 to 13.0 GiB |
+| LTX, `--secondary-restoration relayvsr` | 640×480 | 640×480 | 127.5 to 129.1 s, 12.2 to 12.5 GiB | 129.3 to 131.1 s, 7.2 GiB |
+
+- **The time does not change.** The cases that finished differ by 2% at most. The 151.3 seconds of
+  LTX at 1080p are the first run only; the second took 125.6 seconds.
+- **LTX with 1080p input and 2160p output finishes.** Without weight streaming it ran out of
+  memory in the compose pass both times. This is the combination that
+  [Measured on Windows](#measured-on-windows) reports as failing on Linux only.
+- **The output is the same, pixel for pixel.** The worker was driven directly with ten videos in
+  a row (three at 2x, one at 4x, six of 24 frames at 512x512). With `fp8` and `bf16`, and with the
+  K/V cache at `auto`, `cpu` and `int8`, four configurations run twice each, the hashes of all
+  frames were equal with and without weight streaming. Outputs that went through jasna were not
+  compared.
+- **Short videos get a little slower.** In the same check 24 frames at 512x512 went from 0.70 to
+  0.73 seconds with `fp8` and from 0.84 to 0.97 seconds with `bf16`. Reloading the weights for
+  the other factor took about 1 second longer.
+- **Host memory.** Where the K/V cache is in host memory, the peak of the worker's resident
+  memory grew by the locked weights (from 9.4 GiB to 13.5 GiB at 2880x2160). At 3840x2160 it was
+  18.2 GiB. Where the K/V cache is on the GPU it dropped from 8.2 to 8.8 GiB to 6.7 GiB.
+- **Where the K/V cache went.** With the default (weight streaming on) the two 1440x1080 rows had
+  it on the GPU, the three 2160p rows in host memory and the secondary restoration row on the GPU.
+  Moving it did not change the time: BasicVSR++ at 1080p took 65.3 to 66.0 seconds with the cache
+  on the GPU and 65.6 seconds with `--relayvsr-kv-cache cpu` (peak 5.6 GiB); LTX at 1080p took
+  126.0 to 126.4 seconds on the GPU and 126.9 to 127.1 seconds in host memory (peak 7.9 GiB).
+- **What leaving room for jasna changed.** Before that rule `auto` put the K/V cache of
+  BasicVSR++ at 2880x2160 on the GPU, and the whole-card peak rose to 14.9 to 15.3 GiB (211.0 to
+  211.6 seconds). With the rule the cache goes to host memory and the peak is the 8.8 to 9.0 GiB
+  of the table. On this machine no case got faster with the K/V cache on the GPU.
+
+### When other programs use VRAM
+
+The failure of 2026-11-28 ([Beside an LTX primary](#beside-an-ltx-primary)) happened with about
+2.3 GiB taken by the desktop. This time the desktop took 0.8 to 1.2 GiB, and LTX at 2880x2160
+finished even without weight streaming (the table above). So another process was given 1.8 GiB,
+which makes 2.9 GiB taken by others, and the cases were run once each.
+
+| Case | Without weight streaming | With weight streaming (default) |
+|---|---|---|
+| LTX, 640×480 to 2880×2160 | failed (out of memory) | 274.8 s, 13.0 GiB |
+| LTX, 1920×1080 to 3840×2160 | not measured | 202.2 s, 14.9 GiB |
+| BasicVSR++, 640×480 to 2880×2160 | not measured | 215.5 s, 10.8 GiB |
+| LTX (768 px windows), `--secondary-restoration relayvsr`, 1920×1080 | failed (out of memory) | 134.4 s, 15.3 GiB |
+
+- Both runs without weight streaming ran out of memory in jasna within 12 seconds of the start of
+  the compose pass. At that moment the worker held 5.0 GiB (768 px windows) and 7.1 GiB
+  (2880x2160), and jasna 7.8 GiB and 5.6 GiB for the decode of a window.
+- **768 px windows with `--secondary-restoration relayvsr`.** This combination was refused at
+  startup on a GPU with less than 20 GB. It is now accepted when weight streaming is on (and
+  refused as before when it is off). With 0.8 to 1.2 GiB taken by the desktop it took 134.2 to
+  135.5 seconds with a peak of 14.5 to 14.6 GiB (three runs). The decode of a window uses the
+  VRAM that is free, so the peak is close to the limit.
+- The row that generates 3840x2160 peaks at 14.9 GiB, 1 GiB below the limit of a 16 GB card. A
+  setup with more taken by other programs has not been measured.
+
+### Not measured
+
+- Windows. Weight streaming in RelayVSR itself has been verified on Windows; the runs through
+  jasna are Linux only.
+- Cards with 8 to 12 GB of VRAM, and cards with 20 GB or more.
+- Runs through jasna with the `bf16` weights (only the identity check of the worker alone).
+- A system where the OS refuses to lock the memory.
+- The output has not been looked at.
+
 ## Behavior and limits
 
 - `--upscale swiftvr` and `--upscale relayvsr` cannot be combined with `--frame-generation`
@@ -392,14 +516,16 @@ The stages are named as LTX's progress display names them.
 - There is no resume. A long `swiftvr` or `relayvsr` job that stops starts over (RelayVSR's
   `--resume` belongs to RelayVSR's own command and is not available here).
 - CLI only; not in the GUI.
-- The measurements above are those of `0.12.4+modi`. Measurements of `0.13.0+modi` go into
+- The measurements before [Weight streaming](#weight-streaming---relayvsr-wan-offload) are those
+  of `0.12.4+modi`, without weight streaming. Measurements of `0.13.0+modi` go into
   [appendix B of changes_vs_upstream.md](changes_vs_upstream.md#appendix-b-rebase-history).
 
 ## Implementation
 
-- `jasna/session_factory.py`: `worker_upscale_writer` (spawning the worker, building the writer)
-  and `worker_upscale_ltx_warning`. `_frame_writer` in `jasna/pipeline.py` puts the writer at the
-  output.
+- `jasna/session_factory.py`: `worker_upscale_writer` (spawning the worker, building the writer),
+  `worker_upscale_ltx_warning`, `relayvsr_wan_offload` (whether the weights are streamed) and
+  `relayvsr_reserve_bytes` (what jasna expects to take, for the place of the K/V cache).
+  `_frame_writer` in `jasna/pipeline.py` puts the writer at the output.
 - `jasna/cli_modi.py`: the `--upscale` choices, the `--upscale-swiftvr-*` arguments and the
   startup checks (`_check_worker_upscale`).
 - `jasna/upscale/clip_writer.py`: the `ClipUpscaler` protocol and `ClipUpscaleWriter` (windows,
@@ -416,8 +542,8 @@ The stages are named as LTX's progress display names them.
 - `jasna/restorer/relayvsr_frame_worker.py`: the worker of the RelayVSR venv. It hands the
   video's frames to `stream.frames()` as a generator that reads stdin; the wire is defined at the
   top of the file.
-- `jasna/restorer/relayvsr_common.py`: the checks of the `--relayvsr-*` paths and the pair of
-  checkpoints of each factor.
+- `jasna/restorer/relayvsr_common.py`: the checks of the `--relayvsr-*` paths, the pair of
+  checkpoints of each factor and whether the checkout has weight streaming.
 - Tests: `tests/test_frame_upscale_modi.py`, `test_clip_upscale_writer.py`,
   `test_swiftvr_frame_worker.py`, `test_upscale_swiftvr.py`, `test_stream_upscale_writer.py`,
   `test_upscale_relayvsr.py`, `test_relayvsr_frame_worker.py` (all CPU).
