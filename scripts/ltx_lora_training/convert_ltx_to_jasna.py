@@ -43,7 +43,7 @@ import torch
 from safetensors import safe_open
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from safetensors_io import io_safe_open  # noqa: E402
+from safetensors_io import open_checkpoint  # noqa: E402
 from st_writer import StreamingSafetensorsWriter  # noqa: E402
 
 from jasna.ltx import trial_shapes as S  # noqa: E402
@@ -186,7 +186,7 @@ def main() -> None:
 
     lora = load_lora(args.lora, args.lora_multiplier) if args.lora else {}
     fused = 0
-    src = io_safe_open(str(args.source))  # mmap reader SIGSEGVs on >2**35 files on Windows ARM64
+    src = open_checkpoint(args.source)  # plain file I/O on Windows ARM64, where the mmap reader crashes
     src_meta = src.metadata() or {}
     # ---- plan -------------------------------------------------------------------------
     top: dict[str, str] = {}          # jasna name -> source name

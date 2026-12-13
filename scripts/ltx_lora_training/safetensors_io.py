@@ -11,7 +11,9 @@ use as a context manager.
 from __future__ import annotations
 
 import json
+import platform
 import struct
+import sys
 from pathlib import Path
 
 import torch
@@ -90,6 +92,19 @@ class _IoSlice:
     def __getitem__(self, index):
         # Full-range reads only; the scripts use shape inspection on slices.
         raise NotImplementedError("IoSafeOpen slices support shape/dtype only")
+
+
+WINDOWS_ARM64 = sys.platform == "win32" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+def open_checkpoint(path):
+    """The reader of a source checkpoint: ``safetensors.safe_open`` (memory-mapped, the fast path), and
+    ``io_safe_open`` on Windows on ARM, where mapping a file of 2**35 bytes or more crashes."""
+    if WINDOWS_ARM64:
+        return io_safe_open(path)
+    from safetensors import safe_open
+
+    return safe_open(str(path), framework="pt", device="cpu")
 
 
 def io_safe_open(path, framework: str = "pt", device: str = "cpu") -> IoSafeOpen:
