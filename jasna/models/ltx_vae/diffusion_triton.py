@@ -20,6 +20,9 @@ Q/K/V come out in fp16 for an fp16 neighborhood attention (``na_triton``): GeFor
 decoder as bf16's. The attention projection keeps fp32 sums everywhere: it is bound by its memory traffic.
 """
 
+import functools
+import platform
+import sys
 from typing import NamedTuple
 
 import torch
@@ -218,17 +221,24 @@ NVIDIA_SPARK_LAUNCH = NvidiaLaunch(
     fp16_accumulate=False)
 
 
+WINDOWS_ARM64 = sys.platform == "win32" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+@functools.lru_cache(maxsize=None)
+def _is_windows_spark(device: torch.device) -> bool:
+    """GB10 (RTX Spark) under Windows on ARM: there its kernels get 99 KB of shared memory per block, which the
+    Q/K/V rows of the default launch do not fit. The part reports capability (12, 1) or (12, 0), so the name decides.
+    Linux runs GB10 on the table below as upstream measured it (``benchmarks/2026-12-12_gb10_ltx_int8.md``)."""
+    if torch.cuda.get_device_capability(device) not in ((12, 0), (12, 1)):
+        return False
+    name = torch.cuda.get_device_name(device)
+    return "Spark" in name or "GB10" in name
+
+
 def nvidia_launch(device: torch.device) -> NvidiaLaunch:
-    # The GB10/RTX Spark SoC shares the RTX 50-series capability but its kernels
-    # need more shared memory than the discrete tuning demands fit; run it on the
-    # conservative default config. The part reports (12, 1), not (12, 0), so a
-    # capability-only key never hits it.
-    cap = torch.cuda.get_device_capability(device)
-    if cap in ((12, 0), (12, 1)):
-        name = torch.cuda.get_device_name(device)
-        if "Spark" in name or "GB10" in name:
-            return NVIDIA_SPARK_LAUNCH
-    return launch_for(cap)
+    if WINDOWS_ARM64 and _is_windows_spark(device):
+        return NVIDIA_SPARK_LAUNCH
+    return launch_for(gpu_architecture(device))
 
 
 def launch_for(architecture: tuple[int, int] | str) -> NvidiaLaunch:
