@@ -21,14 +21,29 @@ import torch
 log = logging.getLogger(__name__)
 
 
-def _dtype_from_ort(ort_dtype: np.dtype):
-    mapping = {
-        np.dtype("float32"): torch.float32,
-        np.dtype("float16"): torch.float16,
-        np.dtype("int64"): torch.int64,
-        np.dtype("int32"): torch.int32,
-    }
-    return mapping.get(ort_dtype, torch.float32)
+_ORT_DTYPES = {
+    "tensor(float)": torch.float32,
+    "tensor(float16)": torch.float16,
+    "tensor(double)": torch.float64,
+    "tensor(int64)": torch.int64,
+    "tensor(int32)": torch.int32,
+    "tensor(uint8)": torch.uint8,
+    "tensor(bool)": torch.bool,
+}
+
+
+def _dtype_from_ort(ort_type: str) -> torch.dtype:
+    """The torch dtype of an ONNX Runtime type string (``NodeArg.type``, e.g. ``tensor(float16)``)."""
+    try:
+        return _ORT_DTYPES[ort_type]
+    except KeyError:
+        raise ValueError(f"unsupported ONNX tensor type {ort_type!r}") from None
+
+
+def _stand_in(shape, dtype: torch.dtype) -> torch.Tensor:
+    """An empty tensor with an output's rank and its fixed axes after the batch: consumers read ``ndim`` and
+    the last axis. The batch axis and every dynamic axis (a name or None in ONNX Runtime) are 0, so it holds no data."""
+    return torch.empty((0, *(axis if isinstance(axis, int) else 0 for axis in shape[1:])), dtype=dtype)
 
 
 class OnnxRuntimeRunner:
@@ -50,12 +65,7 @@ class OnnxRuntimeRunner:
         }
         self.output_names = [o.name for o in self._session.get_outputs()]
         # Shape-compatible stand-ins so consumers can read .ndim/.shape/.dtype.
-        self.outputs = {
-            o.name: torch.empty(tuple(0 for _ in o.shape), dtype=_dtype_from_ort(o.type))
-            if any(isinstance(d, str) for d in o.shape)
-            else torch.empty(tuple(o.shape), dtype=_dtype_from_ort(o.type))
-            for o in self._session.get_outputs()
-        }
+        self.outputs = {o.name: _stand_in(o.shape, _dtype_from_ort(o.type)) for o in self._session.get_outputs()}
         # Real per-run shapes are reported lazily via _infer; most consumers
         # only need ndim and the last axis, so stash first-call shapes too.
         self._shape_cache: dict[str, torch.Size] = {}
