@@ -39,7 +39,12 @@ from jasna.media.container_utils import (
     output_creation_time,
     reencoded_stream_tags,
 )
-from jasna.media.encoder_options import SPECS_BY_ENCODER_VENDOR, EncoderSpec, resolve_encoder_options
+from jasna.media.encoder_options import (
+    SPECS_BY_ENCODER_VENDOR,
+    EncoderSpec,
+    frame_generation_multiplier,
+    resolve_encoder_options,
+)
 from jasna.media.encoder_settings import (
     CODEC_NAMES,
     FIXED_QUALITY_CODECS,
@@ -671,7 +676,7 @@ class VideoEncoder:
         smart_fragment: bool = False,
         fmp4: bool = False,
         settings: Mapping[str, object] | None = None,
-        frame_generation: bool = False,
+        frame_generation: bool | int = False,
         frame_ticks: int | None = None,
         resolved: tuple[EncoderSpec, dict[str, str]] | None = None,
         conversion_stream: torch.Stream | None = None,
@@ -680,8 +685,9 @@ class VideoEncoder:
         source's bit depth; that needs the CPU ``encoder_vendor`` and ignores ``codec`` and the
         settings. ``encoder_vendor`` is whose encoder runs: the GPU's (NVENC or AMF) or the CPU's
         (``resolve_encoder_vendor``). ``settings`` (from ``settings_tag.job_settings``) become
-        the output's comment tag. ``frame_generation`` doubles ``output_fps`` and takes PTS in
-        half the source time base (``jasna.frame_generation.FrameGenerationWriter``).
+        the output's comment tag. ``frame_generation`` (True for 2x, or the multiplier) scales
+        ``output_fps`` and takes PTS in the source time base divided by it
+        (``jasna.frame_generation.FrameGenerationWriter``).
         ``frame_ticks`` paces the frames evenly (``EncodeOrder``); None keeps their timestamps.
         ``resolved`` is what ``resolve_encoder_options`` already gave for this output; None
         resolves it from ``encoder_settings``."""
@@ -711,11 +717,12 @@ class VideoEncoder:
         self.spec = spec
         self.encoder_name = spec.encoder_name
         self.pts_origin = int(pts_origin)
+        multiplier = frame_generation_multiplier(frame_generation)
         self._frame_ticks = frame_ticks
         self.output_fps = Fraction(
             metadata.video_fps_exact if output_fps is None else output_fps
-        ) * (2 if frame_generation else 1)
-        self.time_base = metadata.time_base / 2 if frame_generation else metadata.time_base
+        ) * multiplier
+        self.time_base = metadata.time_base / multiplier
         self._sink = (
             _Y4mSink(file, metadata, self.output_fps, spec.frame_format)
             if isinstance(file, Y4mOutput)
