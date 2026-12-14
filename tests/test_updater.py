@@ -386,6 +386,7 @@ def test_cli_update_says_when_the_last_update_was_not_installed(user_config_dir,
 
     start_a_helper_that_never_runs(monkeypatch, tmp_path)
     monkeypatch.setattr(cli_update, "is_frozen", lambda: True)
+    monkeypatch.setattr(update_check, "is_fork_build", lambda: False)  # +modi: a fork build refuses --update before this
     monkeypatch.setattr(update_check, "fetch_latest_release", lambda: None)
 
     with pytest.raises(SystemExit):

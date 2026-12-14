@@ -14,7 +14,18 @@ import pytest
 _HAS_TENSORRT = find_spec("tensorrt") is not None
 
 if _HAS_TENSORRT and find_spec("tensorrt_libs") is not None:
-    import tensorrt_libs  # noqa: F401
+    import tensorrt_libs  # noqa: F401 — locks in tensorrt_libs nvinfer_10.dll before nvvfx
+
+    if sys.platform != "win32":
+        # On Linux importing the package does not dlopen the .so's, so the line
+        # above pins nothing. _preload_tensorrt_runtime() (upstream moved it to
+        # jasna.upscale.nvvfx_effects in v0.12.4) claims the global symbol scope for the pip
+        # libnvinfer before anything imports nvvfx — test_e2e's collection-time
+        # availability probe loads nvvfx's bundled (older) libnvinfer.so.10, which
+        # would otherwise win and break engine loading.
+        from jasna.upscale.nvvfx_effects import _preload_tensorrt_runtime
+
+        _preload_tensorrt_runtime()
 
 import torch
 
@@ -291,6 +302,17 @@ def show_window():
         assert window.winfo_viewable()
 
     return show
+
+
+@pytest.fixture(autouse=True)
+def _isolate_model_weights_dir(monkeypatch):
+    """Tests resolve model_weights CWD-relative (usually after chdir to tmp_path).
+
+    A machine-level JASNA_MODEL_WEIGHTS_DIR overrides that resolution, so tests
+    that write fake engine/weight files (e.g. engine preflight's 1-byte
+    placeholders) would clobber the user's real engines and checkpoints.
+    """
+    monkeypatch.delenv("JASNA_MODEL_WEIGHTS_DIR", raising=False)
 
 
 @pytest.fixture
