@@ -13,6 +13,9 @@ RTX_SUPERRES_INPUT_SIZE = 256
 
 
 class RtxSuperresSecondaryRestorer:
+    """+modi: ``strength`` and ``highbitrate`` are ``--rtx-strength`` and ``--rtx-highbitrate``
+    (see ``SuperResChain``)."""
+
     name = "rtx-super-res"
     num_workers = 1
     prefers_cpu_input = False
@@ -25,8 +28,14 @@ class RtxSuperresSecondaryRestorer:
         quality: RtxQualityName,
         denoise: RtxLevelName,
         deblur: RtxLevelName,
+        strength: float = 1.0,
+        highbitrate: bool = False,
     ) -> None:
+        if not 0.0 <= float(strength) <= 1.0:
+            raise ValueError(f"strength must be in [0.0, 1.0], got {strength}")
         self.device = torch.device(device)
+        self.strength = float(strength)
+        self.highbitrate = bool(highbitrate)
         self.input_size = RTX_SUPERRES_INPUT_SIZE
         self.output_size = self.input_size * scale
         self._stream_ptr = torch.cuda.current_stream(self.device).cuda_stream
@@ -36,9 +45,11 @@ class RtxSuperresSecondaryRestorer:
             quality=quality,
             denoise=denoise,
             deblur=deblur,
+            strength=self.strength,
+            highbitrate=self.highbitrate,
         )
-        logger.info("RtxSuperresSecondaryRestorer: scale=%dx quality=%s denoise=%s deblur=%s (%dx%d -> %dx%d)",
-                     scale, quality, denoise, deblur,
+        logger.info("RtxSuperresSecondaryRestorer: scale=%dx quality=%s%s denoise=%s deblur=%s strength=%.2f (%dx%d -> %dx%d)",
+                     scale, quality, " (highbitrate)" if self.highbitrate else "", denoise, deblur, self.strength,
                      self.input_size, self.input_size,
                      self.output_size, self.output_size)
 
