@@ -500,29 +500,47 @@ def compose_spans(
     progress: Progress,
     cancel: threading.Event,
 ) -> None:
+    super_res = render.super_res
+    # +modi: load every upscaler compose needs before the first window decodes, and free
+    # them after the pass (the next segment's denoise gets the VRAM back). Only LTX windows
+    # are upscaled; the ones routed to BasicVSR++ are not.
+    sizes = sorted({
+        window.canvas
+        for p in prepared
+        for plans in p.plans
+        for windows in [[w for plan in plans if plan.restorer == "ltx" for w in plan.windows]]
+        for window in windows
+        if super_res is not None and window.index in super_res.windows_to_upscale(windows)
+    })
+    if sizes:
+        super_res.prepare(sizes)
     # CUDA caches blocks per stream. Reuse them across spans instead of filling the stream pool.
     cuda = render.device.type == "cuda"
     decode_stream = torch.cuda.Stream(render.device) if cuda else None
     frame_stream = torch.cuda.Stream(render.device, priority=-1) if cuda else None
-    with progress.bar("compose", progress.frames, marks=timing_marks(decoder)) as bar:
-        for p, span_finals in zip(prepared, finals):
-            compose_span(
-                p.span,
-                p.plans,
-                decoder,
-                span_finals,
-                p.references,
-                decode_stream=decode_stream,
-                frame_stream=frame_stream,
-                frame_h=render.frame_h,
-                batch_size=render.batch_size,
-                budget=render.budget,
-                device=render.device,
-                bar=bar,
-                cancel=cancel,
-                super_res=render.super_res,
-                projector=render.vr_projector,
-            )
+    try:
+        with progress.bar("compose", progress.frames, marks=timing_marks(decoder)) as bar:
+            for p, span_finals in zip(prepared, finals):
+                compose_span(
+                    p.span,
+                    p.plans,
+                    decoder,
+                    span_finals,
+                    p.references,
+                    decode_stream=decode_stream,
+                    frame_stream=frame_stream,
+                    frame_h=render.frame_h,
+                    batch_size=render.batch_size,
+                    budget=render.budget,
+                    device=render.device,
+                    bar=bar,
+                    cancel=cancel,
+                    super_res=super_res,
+                    projector=render.vr_projector,
+                )
+    finally:
+        if super_res is not None:
+            super_res.release()
 
 
 class _SpeedTestMosaics:
@@ -565,6 +583,11 @@ def _first_frames(spans: Sequence[LtxSpan], count: int) -> FrameSource:
     return first
 
 
+def _speed_key(render: LtxRender) -> str:
+    # +modi: super resolution slows compose, so its runs keep a speed profile of their own.
+    if render.super_res is None:
+        return render.speed_key
+    return render.speed_key + getattr(render.super_res, "profile_tag", "+rtx")
 def restore_spans(
     spans: Sequence[LtxSpan], render: LtxRender, *, work_dir: Path, resume_dir: Path, progress: Progress,
     cancel: threading.Event, runtime: ModelRuntime,
@@ -578,7 +601,7 @@ def restore_spans(
     A video under ``SPEED_TEST_MIN_FRAMES`` runs without it, and without a profile it leaves
     none: its few windows would give a profile that stops the test of a later long video
     without estimating it."""
-    rates = speed.load_rates(render.speed_profile, render.speed_key)
+    rates = speed.load_rates(render.speed_profile, _speed_key(render))
     canvases = {512: 1.0, 768: 1.0} if render.large_canvas else {512: 1.0}
     profiled = speed.pass_estimates(rates, speed.Work(1, 1.0, canvases, 1.0)) is not None
     if not profiled and progress.frames >= SPEED_TEST_MIN_FRAMES:
@@ -621,7 +644,7 @@ def _run_passes(
     spans: Sequence[LtxSpan], render: LtxRender, directory: Path, *, progress: Progress, cancel: threading.Event,
     runtime: ModelRuntime, learn_speed: bool,
 ) -> None:
-    profile_key = render.speed_key
+    profile_key = _speed_key(render)  # +modi
     progress.expect(speed.load_rates(render.speed_profile, profile_key))
     torch.cuda.reset_peak_memory_stats(render.device)
     blocks = None
