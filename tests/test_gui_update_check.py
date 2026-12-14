@@ -159,6 +159,9 @@ def test_an_update_helper_that_cannot_start_still_closes_jasna(
 def test_the_next_start_says_the_update_was_not_installed_and_offers_its_release_page(
     make_jasna_app, settle_activation, monkeypatch, tmp_path
 ):
+    # +modi: the attempt records only a release version (x.y.z); the fork's "0.13.1+modi" is never recorded, and a fork
+    # build never reaches an in-app update anyway. Run as a release build to check upstream's report.
+    monkeypatch.setattr(updater, "__version__", "0.13.1")
     folder = updater.updates_dir() / "99.0.0"
     folder.mkdir(parents=True)
     monkeypatch.setattr(updater, "install_dir", lambda: tmp_path / "install")
