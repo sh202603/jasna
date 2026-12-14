@@ -17,10 +17,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, get_args
 
 from jasna.session_config import (
+    LTX_WINDOW_RESTORERS,
     RestorationModelName,
     SecondaryRestorationName,
     SessionConfig,
     UpscaleModelName,
+    WORKER_UPSCALE_MODELS,
 )
 
 if TYPE_CHECKING:
@@ -57,6 +59,8 @@ class RestorationSession:
     log_callback: Callable[[str], None] | None
     ltx_files: "LtxModelFiles | None" = None
     ltx_super_res: "LtxSuperRes | None" = None
+    # +modi: the worker of ``--upscale swiftvr`` / ``relayvsr``, kept for the videos of the job.
+    upscale_worker: object | None = None
     ltx_worker: "object | None" = None
     """The idle LTX worker a finished job left for the next one (``ModelRuntime.leave_worker``)."""
     _detection_key: tuple | None = None
@@ -104,11 +108,23 @@ class RestorationSession:
         if worker is not None:
             worker.close()
 
-    def close(self) -> None:
-        self.stop_ltx_worker()
+    def release_detection_model(self) -> None:
+        """Free the detector (its VRAM goes to the next model); the next
+        ``detection_model_for`` builds it again."""
         if self._detection_model is not None:
             self._detection_model.close()
             self._detection_model = None
+        self._detection_key = None
+
+    def close_upscale_worker(self) -> None:
+        if self.upscale_worker is not None:
+            self.upscale_worker.close()
+            self.upscale_worker = None
+
+    def close(self) -> None:
+        self.stop_ltx_worker()
+        self.release_detection_model()
+        self.close_upscale_worker()
         if self.ltx_super_res is not None:
             self.ltx_super_res.close()
             self.ltx_super_res = None
@@ -198,6 +214,16 @@ def build_image_session(
     return ImageSession(detector, Sd15InpaintRestorer(SD15_DIR, device, fp16), device, fp16)
 
 
+def nvvfx_installed() -> bool:
+    """Whether the RTX Video Effects runtime (the ``nvidia-vfx`` package) is importable."""
+    from importlib.util import find_spec
+
+    try:
+        return find_spec("nvvfx") is not None
+    except ValueError:  # a module object without a spec (the test suite's fake) is installed
+        return True
+
+
 def _build_secondary_restorer(config: SessionConfig, device: "torch.device"):
     if config.secondary_restoration == "none":
         return None
@@ -225,8 +251,125 @@ def _build_secondary_restorer(config: SessionConfig, device: "torch.device"):
             quality=config.rtx_quality,
             denoise=config.rtx_denoise,
             deblur=config.rtx_deblur,
+            strength=float(config.rtx_strength),
+            highbitrate=bool(config.rtx_highbitrate),
+        )
+    if config.secondary_restoration == "swiftvr-inline":
+        from jasna.restorer.swiftvr_common import resolve_swiftvr_paths
+        from jasna.restorer.swiftvr_inline_secondary_restorer import SwiftvrInlineSecondaryRestorer
+
+        sv_repo, sv_py, sv_model = resolve_swiftvr_paths(
+            config.swiftvr_repo, config.swiftvr_python, config.swiftvr_model_dir,
+            mode="swiftvr-inline",
+        )
+        return SwiftvrInlineSecondaryRestorer(
+            repo=sv_repo,
+            model_dir=sv_model,
+            sv_python=sv_py,
+            device=config.device,
+            scale=int(config.swiftvr_scale),
+            accel=bool(config.swiftvr_accel),
+            view_window=int(config.swiftvr_view_window),
+            log_level=str(config.swiftvr_log_level),
+        )
+    if config.secondary_restoration == "swiftvr-distill":
+        from jasna.restorer.swiftvr_distill_model import resolve_swiftvr_distill_model_path
+        from jasna.restorer.swiftvr_distill_secondary_restorer import SwiftvrDistillSecondaryRestorer
+
+        return SwiftvrDistillSecondaryRestorer(
+            model_path=resolve_swiftvr_distill_model_path(config.swiftvr_distill_model),
+            device=device,
+            view_window=int(config.swiftvr_distill_view_window),
+            strength=float(config.swiftvr_distill_strength),
+            stabilize_radius=int(config.swiftvr_distill_stabilize),
+        )
+    if config.secondary_restoration == "relayvsr":
+        from jasna.restorer.relayvsr_window_restorer import RelayvsrWindowRestorer
+
+        repo, rv_python, weights_dir = _relayvsr_paths(config)
+        return RelayvsrWindowRestorer(
+            rv_python=rv_python,
+            weights_dir=weights_dir,
+            device=config.device,
+            window_size=int(config.relayvsr_window_size),
+            wan_weights=config.relayvsr_wan_weights,
+            kv_cache=config.relayvsr_kv_cache,
+            kv_cache_dtype=config.relayvsr_kv_cache_dtype,
+            wan_offload=relayvsr_wan_offload(config, device, repo),
         )
     raise ValueError(f"Unsupported secondary restoration: {config.secondary_restoration}")
+
+
+def _relayvsr_paths(config: SessionConfig) -> tuple[Path, Path, Path]:
+    """``(repo, python, weights_dir)`` of ``--secondary-restoration relayvsr``, with the 2x pair
+    of checkpoints an LTX window needs in place."""
+    from jasna.restorer.relayvsr_common import relayvsr_checkpoints, resolve_relayvsr_paths
+    from jasna.restorer.relayvsr_window_restorer import RELAYVSR_WINDOW_SCALE
+
+    paths = resolve_relayvsr_paths(
+        config.relayvsr_repo, config.relayvsr_python, config.relayvsr_weights_dir,
+        option="--secondary-restoration relayvsr",
+    )
+    relayvsr_checkpoints(paths[2], RELAYVSR_WINDOW_SCALE)
+    return paths
+
+
+def _wan_offload_verdict(config: SessionConfig, device: "torch.device", repo: Path) -> tuple[bool, str | None]:
+    """``(streamed, why auto left the weights on the GPU)`` of ``--relayvsr-wan-offload``; the
+    reason is ``None`` where there is nothing to tell the user."""
+    from jasna.restorer.relayvsr_common import require_wan_offload, supports_wan_offload
+
+    mode = str(config.relayvsr_wan_offload)
+    if mode == "off":
+        return False, None
+    if device.type != "cuda":
+        if mode == "on":
+            raise ValueError("--relayvsr-wan-offload on needs a CUDA device")
+        return False, None
+    if mode == "on":
+        require_wan_offload(repo)
+        return True, None
+    import psutil
+    import torch
+
+    if torch.cuda.get_device_properties(device).total_memory >= WORKER_LARGE_CANVAS_MIN_BYTES:
+        return False, None
+    if not supports_wan_offload(repo):
+        return False, (
+            "RelayVSR checkout without weight streaming: the Wan weights stay on the GPU (update the "
+            "checkout to its current windows-support branch to free that VRAM)"
+        )
+    fp8 = config.relayvsr_wan_weights == "fp8" and torch.cuda.get_device_capability(device) >= (8, 9)
+    host_bytes = RELAYVSR_WAN_HOST_BYTES["fp8" if fp8 else "bf16"]
+    available = psutil.virtual_memory().available
+    if available < 2 * host_bytes:
+        return False, (
+            f"RelayVSR Wan weights stay on the GPU: streaming them locks {host_bytes / 2**30:.1f} GiB of host "
+            f"memory and {available / 2**30:.1f} GiB are free (--relayvsr-wan-offload on forces it)"
+        )
+    return True, None
+
+
+def relayvsr_wan_offload(config: SessionConfig, device: "torch.device", repo: Path) -> bool:
+    """+modi: whether the RelayVSR worker keeps its Wan weights in host memory and streams them
+    to the GPU (``--relayvsr-wan-offload``). The frames are the same either way. ``auto`` turns
+    it on where the worker shares a card under 20 GB with the restoration: it frees the size of
+    the weights on the GPU for that much locked host memory."""
+    streamed, reason = _wan_offload_verdict(config, device, repo)
+    if reason:
+        logger.info(reason)
+    return streamed
+
+
+def relayvsr_reserve_bytes(config: SessionConfig, output_size: "Size") -> int:
+    """+modi: GPU memory this process still takes after a ``--upscale relayvsr`` video has begun.
+    The worker places its K/V cache at the video's first frame, from the memory that is free
+    then; with ``--relayvsr-kv-cache auto`` it keeps the cache in host memory when the cache
+    does not fit beside these bytes."""
+    reserve = RELAYVSR_RESERVE_BASE_BYTES + RELAYVSR_RESERVE_BYTES_PER_OUTPUT_PIXEL * output_size[0] * output_size[1]
+    if config.restoration_model_name == "ltx":
+        reserve += RELAYVSR_RESERVE_LTX_DECODE_BYTES[bool(config.ltx_large_canvas)]
+    return reserve + RELAYVSR_RESERVE_MARGIN_BYTES
 
 
 def frame_upscale_size(config: SessionConfig, width: int, height: int) -> "Size | None":
@@ -353,6 +496,95 @@ def build_frame_upscaler(
     raise ValueError(f"Unsupported upscale model: {config.upscale_model}")
 
 
+def worker_upscale_writer(
+    config: SessionConfig, session: RestorationSession, writer, source_size: "Size", output_size: "Size"
+):
+    """+modi: ``writer`` behind ``--upscale swiftvr`` (overlapping windows, crossfaded) or
+    ``relayvsr`` (a stream with a delay). The worker starts for the job's first upscaled video and
+    stays in ``session`` for the ones after it; one a failed video left unusable is replaced."""
+    from jasna.session_config import UPSCALE_SWIFTVR_WINDOW_OVERLAP
+
+    device, strength = session.device, config.upscale_strength
+    if session.upscale_worker is not None and not session.upscale_worker.alive:
+        session.close_upscale_worker()
+    verbose = str(config.swiftvr_log_level).lower() == "debug"
+    if config.upscale_model == "swiftvr":
+        from jasna.restorer.swiftvr_common import resolve_swiftvr_paths
+        from jasna.upscale.clip_writer import ClipUpscaleWriter
+        from jasna.upscale.swiftvr import SwiftvrClipUpscaler, SwiftvrWorker, swiftvr_scale
+
+        if session.upscale_worker is None:
+            repo, sv_python, model_dir = resolve_swiftvr_paths(
+                config.swiftvr_repo, config.swiftvr_python, config.swiftvr_model_dir, option="--upscale swiftvr"
+            )
+            session.upscale_worker = SwiftvrWorker(
+                repo=repo, sv_python=sv_python, model_dir=model_dir, device=str(device),
+                warmup_size=source_size, warmup_scale=swiftvr_scale(source_size[1], output_size[1]),
+                accel=bool(config.swiftvr_accel), tile_megapixels=float(config.upscale_swiftvr_tile),
+                verbose=verbose,
+            )
+        upscaler = SwiftvrClipUpscaler(
+            session.upscale_worker, device, source_size=source_size, output_size=output_size, strength=strength
+        )
+        return ClipUpscaleWriter(
+            writer, upscaler, window=int(config.upscale_swiftvr_window), overlap=UPSCALE_SWIFTVR_WINDOW_OVERLAP
+        )
+    from jasna.restorer.relayvsr_common import resolve_relayvsr_paths
+    from jasna.upscale.relayvsr import HEAVY_MODEL_HEIGHT, RelayvsrStreamUpscaler, RelayvsrWorker, relayvsr_scale
+    from jasna.upscale.stream_writer import StreamUpscaleWriter
+
+    scale = relayvsr_scale(source_size[1], output_size[1])
+    if source_size[1] * scale > HEAVY_MODEL_HEIGHT:
+        logger.warning(
+            "RelayVSR generates %dx%d (%dx) and the result is resized to %dx%d: far more memory and time "
+            "than %dp output", source_size[0] * scale, source_size[1] * scale, scale, *output_size, HEAVY_MODEL_HEIGHT,
+        )
+    if session.upscale_worker is None:
+        repo, rv_python, weights_dir = resolve_relayvsr_paths(
+            config.relayvsr_repo, config.relayvsr_python, config.relayvsr_weights_dir
+        )
+        session.upscale_worker = RelayvsrWorker(
+            rv_python=rv_python, weights_dir=weights_dir, device=str(device), scale=scale,
+            window_size=int(config.relayvsr_window_size), wan_weights=str(config.relayvsr_wan_weights),
+            kv_cache=str(config.relayvsr_kv_cache), kv_cache_dtype=str(config.relayvsr_kv_cache_dtype),
+            wan_offload=relayvsr_wan_offload(config, device, repo), verbose=verbose,
+        )
+    upscaler = RelayvsrStreamUpscaler(
+        session.upscale_worker, device, source_size=source_size, output_size=output_size, strength=strength,
+        reserve_bytes=relayvsr_reserve_bytes(config, output_size),
+    )
+    return StreamUpscaleWriter(writer, upscaler)
+
+
+def worker_upscale_ltx_warning(config: SessionConfig, device: "torch.device", source_size: "Size", output_size: "Size") -> str | None:
+    """+modi: what to tell the user before an LTX job whose RelayVSR upscale is known not to fit:
+    with the Wan weights on the GPU, a 16 GB card ran out of memory in the compose pass at
+    2560x1920 (4x from 480p) and at 3840x2160 (2x from 1080p). With the weights streamed from
+    host memory both finished."""
+    if config.upscale_model != "relayvsr" or config.restoration_model_name != "ltx" or device.type != "cuda":
+        return None
+    import torch
+
+    from jasna.restorer.relayvsr_common import resolve_relayvsr_paths
+    from jasna.upscale.relayvsr import relayvsr_scale
+
+    scale = relayvsr_scale(source_size[1], output_size[1])
+    generated = (source_size[0] * scale, source_size[1] * scale)
+    if generated[0] * generated[1] < RELAYVSR_LTX_TIGHT_PIXELS:
+        return None
+    if torch.cuda.get_device_properties(device).total_memory >= WORKER_LARGE_CANVAS_MIN_BYTES:
+        return None
+    repo, _, _ = resolve_relayvsr_paths(config.relayvsr_repo, config.relayvsr_python, config.relayvsr_weights_dir)
+    if _wan_offload_verdict(config, device, repo)[0]:
+        return None
+    return (
+        f"--upscale relayvsr generates {generated[0]}x{generated[1]} beside LTX with its Wan weights on the GPU: "
+        "on a 16 GB card this ran out of memory in the compose pass. --relayvsr-wan-offload on (a current "
+        "RelayVSR checkout and free host memory), a lower --upscale-height, --upscale swiftvr or a second pass "
+        "over the LTX output with --restoration-model-name none fits."
+    )
+
+
 def secondary_restorations_for(vendor: "AcceleratorVendor") -> tuple[SecondaryRestorationName, ...]:
     """The secondary restorers a GPU of ``vendor`` can run."""
     from jasna.accelerator import AcceleratorVendor, linux_arm64
@@ -401,6 +633,8 @@ def upscale_model_unavailable_reason(device: "torch.device", name: UpscaleModelN
 
         return dlss5_unavailable_reason(device, dlss5_runtime_dir())
     vendor = vendor_for_device(device)
+    if name in WORKER_UPSCALE_MODELS:  # +modi: SwiftVR / RelayVSR in a worker of their own
+        return None if vendor is AcceleratorVendor.NVIDIA else f"--upscale {name} needs an NVIDIA GPU"
     if name in upscale_models_for(vendor, sys.platform):
         return None
     if vendor is AcceleratorVendor.NVIDIA:
@@ -416,13 +650,41 @@ def capability_problems(config: SessionConfig) -> list[str]:
     from jasna.accelerator import supports_frame_generation, vendor_for_device
 
     device = torch.device(config.device)
+    # +modi: only the RTX backend of frame generation needs an RTX 40 series GPU; RIFE runs on every GPU.
+    needs_rtx_40 = config.frame_generation != "none" and config.frame_generation_backend == "rtx"
     reasons = (
-        FRAME_GENERATION_NEEDS_RTX_40
-        if config.frame_generation != "none" and not supports_frame_generation(device) else None,
+        FRAME_GENERATION_NEEDS_RTX_40 if needs_rtx_40 and not supports_frame_generation(device) else None,
         secondary_restoration_unavailable_reason(vendor_for_device(device), config.secondary_restoration),
         upscale_model_unavailable_reason(device, config.upscale_model),
+        *_modi_capability_problems(config, device),
     )
     return [reason for reason in reasons if reason is not None]
+
+
+def _modi_capability_problems(config: SessionConfig, device: "torch.device") -> list[str]:
+    """+modi: what the fork's secondary restorers of an LTX job need, refused before anything loads
+    (a wrong path fails here, not when the compose pass starts)."""
+    if config.restoration_model_name != "ltx":
+        return []
+    if config.secondary_restoration == "rtx-super-res" and not nvvfx_installed():
+        return [
+            "--secondary-restoration rtx-super-res with LTX needs the RTX Video Effects runtime (the "
+            "nvidia-vfx package of the nvidia extra), which is not installed"
+        ]
+    if not restores_ltx_windows(config):
+        return []
+    if config.ltx_auto_split_percent is not None:
+        # The routed BasicVSR++ would share the GPU with the window restorer.
+        return [
+            f"LTX restoration cannot combine secondary restoration {config.secondary_restoration} "
+            "with LTX only for big mosaics"
+        ]
+    try:
+        _validate_window_restorer(ltx_window_restorer_config(config))
+        _check_worker_beside_large_canvas(config, device)
+    except (ValueError, FileNotFoundError) as problem:
+        return [str(problem)]
+    return []
 
 
 def require_runnable(config: SessionConfig, *, has_ranges: bool, streaming: bool) -> None:
@@ -455,6 +717,97 @@ def build_restoration_session(
     return session
 
 
+def ltx_window_restorer_config(config: SessionConfig) -> SessionConfig:
+    """The settings a temporal secondary restorer runs with on the windows of an LTX job's
+    compose pass: scale 2 and no crop-view smoothing (the LTX camera is smooth already, and the
+    windows never go through the frame pipeline)."""
+    if config.secondary_restoration == "swiftvr-inline":
+        return replace(config, swiftvr_scale=2, swiftvr_view_window=0)
+    if config.secondary_restoration == "swiftvr-distill":
+        return replace(config, swiftvr_distill_view_window=0)
+    if config.secondary_restoration == "relayvsr":
+        return config
+    raise ValueError(f"Unsupported LTX window restorer: {config.secondary_restoration}")
+
+
+def restores_ltx_windows(config: SessionConfig) -> bool:
+    """Whether the job's secondary restoration runs on LTX windows in the compose pass."""
+    return config.restoration_model_name == "ltx" and config.secondary_restoration in LTX_WINDOW_RESTORERS
+
+
+WORKER_LARGE_CANVAS_MIN_BYTES = 20 << 30
+"""GPU memory a restorer in a worker of its own (SwiftVR, RelayVSR) needs beside the decode of a
+768 px LTX window: on a 16 GB card the decode or the worker ran out of memory (conv VAE, RTX 5080;
+the SwiftVR worker holds 5.5 GB between windows, the RelayVSR worker 5.0 GB with its Wan weights
+on the GPU). The RelayVSR worker with streamed weights is exempt."""
+
+
+RELAYVSR_WAN_HOST_BYTES = {"fp8": int(4.1 * 2**30), "bf16": int(8.1 * 2**30)}
+"""Host memory the streamed Wan block weights lock (RelayVSR's own measurement, both factors)."""
+
+
+RELAYVSR_LTX_TIGHT_PIXELS = 2560 * 1920
+"""The smallest frame RelayVSR generated beside LTX when a 16 GB card ran out of memory with the
+Wan weights on the GPU (1280x960 fitted)."""
+
+# What the jasna process took on top of its level at a RelayVSR video's first frame (RTX 5080,
+# 2026-12-07, ``nvidia-smi`` per process): 0.9 GiB at 1440x1080 output and 2.4 to 2.8 GiB at
+# 2880x2160 beside BasicVSR++; 3.7, 5.3 and 5.9 GiB beside LTX with 512 px windows at 1440x1080,
+# 2880x2160 and 3840x2160. The decode of a 768 px window took 7.6 GiB.
+RELAYVSR_RESERVE_BASE_BYTES = int(0.75 * 2**30)
+RELAYVSR_RESERVE_BYTES_PER_OUTPUT_PIXEL = 450
+RELAYVSR_RESERVE_LTX_DECODE_BYTES = {False: int(2.5 * 2**30), True: int(7.0 * 2**30)}
+"""The decode of an LTX window, by ``--ltx-large-canvas``."""
+RELAYVSR_RESERVE_MARGIN_BYTES = 2**30
+"""Kept free on top: with the K/V cache on the GPU the same video took as long as with the
+cache in host memory, so the GPU is chosen only where the card is not filled by it."""
+
+
+def _check_worker_beside_large_canvas(config: SessionConfig, device: "torch.device") -> None:
+    worker_restorers = ("swiftvr-inline", "relayvsr")
+    if config.secondary_restoration not in worker_restorers or not config.ltx_large_canvas or device.type != "cuda":
+        return
+    import torch
+
+    total = torch.cuda.get_device_properties(device).total_memory
+    if total >= WORKER_LARGE_CANVAS_MIN_BYTES:
+        return
+    way_out = "Drop --ltx-large-canvas or use swiftvr-distill."
+    if config.secondary_restoration == "relayvsr":
+        if _wan_offload_verdict(config, device, _relayvsr_paths(config)[0])[0]:
+            # With its weights streamed the worker holds 1.2 GiB between windows (5.0 GiB otherwise):
+            # a 16 GB card with 2.9 GiB taken by other programs fitted.
+            return
+        way_out = (
+            "Stream the worker's weights (--relayvsr-wan-offload on: a current RelayVSR checkout and free host "
+            "memory), drop --ltx-large-canvas or use swiftvr-distill."
+        )
+    raise ValueError(
+        f"--secondary-restoration {config.secondary_restoration} with an LTX model and --ltx-large-canvas "
+        f"needs a GPU with {WORKER_LARGE_CANVAS_MIN_BYTES >> 30} GB or more ({total / 2**30:.0f} GB here): "
+        f"its worker does not fit beside the decode of a 768 px window. {way_out}"
+    )
+
+
+def _validate_window_restorer(refined: SessionConfig) -> None:
+    if refined.secondary_restoration == "swiftvr-inline":
+        from jasna.restorer.swiftvr_common import resolve_swiftvr_paths
+
+        resolve_swiftvr_paths(
+            refined.swiftvr_repo, refined.swiftvr_python, refined.swiftvr_model_dir, mode="swiftvr-inline"
+        )
+    elif refined.secondary_restoration == "relayvsr":
+        repo = _relayvsr_paths(refined)[0]
+        if refined.relayvsr_wan_offload == "on":
+            from jasna.restorer.relayvsr_common import require_wan_offload
+
+            require_wan_offload(repo)
+    else:
+        from jasna.restorer.swiftvr_distill_model import resolve_swiftvr_distill_model_path
+
+        resolve_swiftvr_distill_model_path(refined.swiftvr_distill_model)
+
+
 def provide_restoration_models(
     config: SessionConfig,
     session: RestorationSession,
@@ -472,7 +825,20 @@ def provide_restoration_models(
         from jasna.ltx.super_res import LtxSuperRes
 
         session.ltx_super_res = LtxSuperRes(
-            device=session.device, quality=config.rtx_quality, denoise=config.rtx_denoise, deblur=config.rtx_deblur
+            device=session.device,
+            quality=config.rtx_quality,
+            denoise=config.rtx_denoise,
+            deblur=config.rtx_deblur,
+            strength=config.rtx_strength,
+            highbitrate=config.rtx_highbitrate,
+        )
+    if "ltx" in models and restores_ltx_windows(config) and session.ltx_super_res is None:
+        from jasna.ltx.window_restorer import LtxWindowRestorer
+
+        refined, device = ltx_window_restorer_config(config), session.device
+        session.ltx_super_res = LtxWindowRestorer(
+            config.secondary_restoration,
+            lambda: _build_secondary_restorer(refined, device),
         )
 
 
@@ -537,7 +903,10 @@ def ltx_unavailable_reason(device: "torch.device | str", *, fast: bool) -> str |
             "Use BasicVSR++ instead."
         )
     return None
-FRAME_GENERATION_NEEDS_RTX_40 = "Frame generation needs an NVIDIA RTX 40-series or newer GPU"
+FRAME_GENERATION_NEEDS_RTX_40 = (
+    "Frame generation needs an NVIDIA RTX 40-series or newer GPU for the rtx backend; "
+    "--frame-generation-backend rife runs on every GPU"
+)
 UPSCALE_RTX_NEEDS_NVIDIA = "RTX Super Res upscaling needs an NVIDIA GPU"
 
 

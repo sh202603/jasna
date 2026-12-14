@@ -32,6 +32,7 @@ from jasna.media.y4m import (
     require_constant_frame_rate,
     video_stdout,
 )
+from jasna.frame_generation import multiplier_of
 from jasna.media.frame_rate import FrameRateRetarget
 from jasna.media.lut import CubeLut, parse_cube_file
 from jasna.media.splice import H264_SMART_MAX_B_FRAMES, SplicePlan
@@ -42,13 +43,16 @@ from jasna.pipeline_threads import run_restoration_pass
 from jasna.progressbar import ProgressCallback, Progressbar
 from jasna.restorer.secondary_restorer import AsyncSecondaryRestorer
 from jasna.segments import SegmentRange, job_models, job_restoration, resolve_restorations
-from jasna.session_config import RestorationModelName, SessionConfig
+from jasna.session_config import WORKER_UPSCALE_MODELS, RestorationModelName, SessionConfig
 from jasna.session_factory import (
     build_frame_upscaler,
     ensure_frame_upscale_engines,
     frame_upscale_size,
     job_memory_plan,
     nothing_to_upscale,
+    restores_ltx_windows,
+    worker_upscale_ltx_warning,
+    worker_upscale_writer,
 )
 from jasna.settings_tag import job_settings
 from jasna.smart_render import run_smart_render, smart_render_steps
@@ -149,7 +153,13 @@ class Pipeline:
         self.detection_model = session.detection_model_for(config)
         self.restoration_pipeline = session.restoration_pipeline
         self.ltx_files = session.ltx_files
-        self.ltx_super_res = session.ltx_super_res if config.secondary_restoration == "rtx-super-res" else None
+        # +modi: or the temporal restorer of its windows (``jasna/ltx/window_restorer.py``).
+        self.ltx_super_res = (
+            session.ltx_super_res
+            if config.secondary_restoration == "rtx-super-res" or restores_ltx_windows(config)
+            else None
+        )
+        self._session = session
         self.progress_callback = progress_callback
         self.segments = tuple(segments) if segments else None
         self.splice_plan = splice_plan
@@ -239,7 +249,11 @@ class Pipeline:
                 output_frame_count=output_frame_count,
                 output_fps=float(frame_rate.output_fps),
                 progress=progress,
-                encode_heartbeat=encode_heartbeat,
+                # +modi: a worker upscaler holds the frames of a window (SwiftVR: tens of seconds)
+                # before the encoder sees the first of them, which is not a stall.
+                encode_heartbeat=(
+                    None if self.config.upscale_model in WORKER_UPSCALE_MODELS else encode_heartbeat
+                ),
             )
             if error is None and not self._cancel_event.is_set():
                 frame_writer.finish()
@@ -252,19 +266,33 @@ class Pipeline:
             raise error
 
     def _frame_writer(self, writer: OfflineFrameWriter, metadata, frame_ticks: int | None):
-        """``writer``, behind 2x frame generation and then upscaling when the job asks for
-        them; their models take GPU memory from here until the writer closes. Frame generation
-        paces the source frames by ``frame_ticks`` (``_even_frame_ticks``)."""
+        """``writer``, behind frame generation (+modi: 2x or 4x with the RTX or the RIFE backend)
+        and then upscaling when the job asks for them; their models take GPU memory from here
+        until the writer closes. Upscaling runs first, so the generator works on upscaled frames.
+        Frame generation paces the source frames by ``frame_ticks`` (``_even_frame_ticks``)."""
+        config = self.config
         source_size = (int(metadata.video_width), int(metadata.video_height))
-        upscale_size = frame_upscale_size(self.config, *source_size)
-        if self.config.frame_generation != "none":
-            from jasna.frame_generation import FrameGenerationWriter, RtxFrameGeneration
+        upscale_size = frame_upscale_size(config, *source_size)
+        if config.frame_generation != "none":
+            from jasna.frame_generation import FrameGenerationWriter, build_generator
 
-            writer = FrameGenerationWriter(
-                writer, RtxFrameGeneration(self.device, *(upscale_size or source_size)), frame_ticks
+            width, height = upscale_size or source_size
+            generate = build_generator(
+                config.frame_generation_backend,
+                device=self.device,
+                width=width,
+                height=height,
+                rtx_mode=config.frame_generation_rtx_mode,
+                model_path=config.frame_generation_model_path or None,
+                fp16=config.fp16,
             )
-        if upscale_size is not None:
-            upscaler = build_frame_upscaler(self.config, self.device, source_size, upscale_size)
+            log.info("Frame generation %s with the %s backend", config.frame_generation, config.frame_generation_backend)
+            writer = FrameGenerationWriter(writer, generate, frame_ticks, multiplier_of(config.frame_generation))
+        if upscale_size is not None and config.upscale_model in WORKER_UPSCALE_MODELS:
+            # +modi: SwiftVR / RelayVSR in a worker, on runs of frames instead of single ones.
+            writer = worker_upscale_writer(config, self._session, writer, source_size, upscale_size)
+        elif upscale_size is not None:
+            upscaler = build_frame_upscaler(config, self.device, source_size, upscale_size)
             writer = FrameUpscaleWriter(writer, upscaler)
         return writer
 
@@ -282,6 +310,8 @@ class Pipeline:
             "Upscaling %dx%d to %dx%d with %s",
             *source_size, *upscale_size, self.config.upscale_model,
         )
+        if warning := worker_upscale_ltx_warning(self.config, self.device, source_size, upscale_size):  # +modi
+            log.warning(warning)
         ensure_frame_upscale_engines(self.config, source_size, upscale_size, log_callback=log.info)
 
     def _log_memory_at_end(self) -> None:
@@ -330,6 +360,7 @@ class Pipeline:
             segments=resolve_restorations(self.segments, default) if self.segments else None,
             vr=self.vr_resolution,
             ltx_weights=self.ltx_files.transformer_name if "ltx" in models else None,
+            ltx_weights_source=self.ltx_files.transformer_source if "ltx" in models else None,
             ltx_large_canvas=ltx_large_canvas,
             basicvsrpp_tensorrt=self.restoration_pipeline.basicvsrpp_tensorrt if "basicvsrpp" in models else None,
             frame_rate=frame_rate,
@@ -342,8 +373,8 @@ class Pipeline:
                 "Fragmented MP4 has no effect on %s output; it is already playable while it grows",
                 self.output_video.suffix,
             )
-        frame_generation = self.config.frame_generation != "none"
-        self._expected_output_frames = frame_rate.output_frame_count(metadata.num_frames) * (2 if frame_generation else 1)
+        multiplier = multiplier_of(self.config.frame_generation)  # +modi: 2x or 4x
+        self._expected_output_frames = frame_rate.output_frame_count(metadata.num_frames) * multiplier
         self._output_encoder = VideoEncoder(
             str(self.output_video) if self._video_pipe is None else self._video_pipe,
             device=self.device,
@@ -356,9 +387,9 @@ class Pipeline:
             output_fps=frame_rate.output_fps,
             fmp4=self.config.fmp4,
             settings=settings,
-            frame_generation=frame_generation,
-            # Frame generation paces the source frames itself, before it doubles them.
-            frame_ticks=None if frame_generation else _even_frame_ticks(metadata, frame_rate),
+            frame_generation=multiplier,
+            # Frame generation paces the source frames itself, before it multiplies them.
+            frame_ticks=None if multiplier > 1 else _even_frame_ticks(metadata, frame_rate),
             resolved=None if self._video_pipe is not None else self._encoder_options(metadata),
         )
         return self._output_encoder
@@ -388,7 +419,7 @@ class Pipeline:
         if self._resolved_encoder is None:
             self._resolved_encoder = resolve_encoder_options(
                 self._encoder_vendor, self.config.codec, self._encoder_metadata(metadata), self.config.encoder_settings,
-                smart_fragment=False, frame_generation=self.config.frame_generation != "none",
+                smart_fragment=False, frame_generation=multiplier_of(self.config.frame_generation),  # +modi: 2x or 4x
                 split_encode=self.config.split_encode,
             )
         return self._resolved_encoder

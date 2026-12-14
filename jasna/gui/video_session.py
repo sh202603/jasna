@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Hashable, Mapping
 
 from jasna.gui.models import AppSettings
 from jasna.gui.queues import CommandWorker
-from jasna.session_config import OptionProblem, SessionConfig, option_problems
+from jasna.session_config import LTX_SHARPEN_RTX_DEBLUR, OptionProblem, SessionConfig, option_problems
 from jasna.session_factory import ImageSession, RestorationSession
 
 if TYPE_CHECKING:
@@ -58,6 +58,8 @@ def restorer_session_key(settings: AppSettings) -> tuple:
             settings.rtx_quality,
             settings.rtx_denoise,
             settings.rtx_deblur,
+            settings.rtx_strength,
+            settings.rtx_highbitrate,
         )
     return key
 
@@ -71,7 +73,13 @@ def next_video_keeps_ltx_worker(settings: AppSettings, next_settings: AppSetting
     )
 
 
-GUI_DEVICE = "cuda:0"
+def _rtx_deblur(settings: AppSettings, model_name: str, secondary_restoration: str) -> str:
+    """+modi: an LTX job's RTX Super Res sharpens with deblur low when the setting is none, as
+    the CLI default does (the GUI setting is always explicit, so none cannot mean "default")."""
+    deblur = settings.rtx_deblur.lower()
+    if model_name == "ltx" and secondary_restoration == "rtx-super-res" and deblur == "none":
+        return LTX_SHARPEN_RTX_DEBLUR
+    return deblur
 
 SETTINGS_LEFT_OUT = frozenset({"secondary_restoration", "denoise_strength", "tvai_denoise", "fmp4"})
 """Settings (as ``SessionConfig`` fields) a job runs without when it cannot use them, where
@@ -101,6 +109,9 @@ def settings_left_out(settings: AppSettings) -> frozenset[str]:
     return SETTINGS_LEFT_OUT & {problem.option for problem in job_option_problems(settings, has_ranges=False)}
 
 
+GUI_DEVICE = "cuda:0"
+
+
 def video_session_config(
     settings: AppSettings,
     *,
@@ -119,6 +130,7 @@ def video_session_config(
     det_name = coerce_detection_model_name(str(settings.detection_model))
     restores = settings.restoration_model != "none"
     left_out = settings_left_out(settings)
+    secondary_restoration = "none" if "secondary_restoration" in left_out else settings.secondary_restoration
     return SessionConfig(
         device=GUI_DEVICE,
         fp16=bool(settings.fp16_mode),
@@ -146,7 +158,7 @@ def video_session_config(
         max_clip_size=int(settings.max_clip_size),
         temporal_overlap=int(settings.temporal_overlap),
         denoise_strength="none" if "denoise_strength" in left_out else settings.denoise_strength,
-        secondary_restoration="none" if "secondary_restoration" in left_out else settings.secondary_restoration,
+        secondary_restoration=secondary_restoration,
         tvai_ffmpeg_path=settings.tvai_ffmpeg_path,
         tvai_model=settings.tvai_model,
         tvai_scale=int(settings.tvai_scale),
@@ -158,7 +170,9 @@ def video_session_config(
         rtx_scale=int(settings.rtx_scale),
         rtx_quality=settings.rtx_quality.lower(),
         rtx_denoise=settings.rtx_denoise.lower(),
-        rtx_deblur=settings.rtx_deblur.lower(),
+        rtx_deblur=_rtx_deblur(settings, settings.restoration_model, secondary_restoration),
+        rtx_strength=float(settings.rtx_strength),
+        rtx_highbitrate=bool(settings.rtx_highbitrate),
         vr_mode=settings.vr_mode,
         vr_projection=settings.vr_projection,
         codec=codec,
@@ -169,6 +183,9 @@ def video_session_config(
         sharpen_strength=float(settings.sharpen_strength),
         retarget_high_fps=settings.retarget_high_fps,
         frame_generation=settings.frame_generation,
+        frame_generation_backend=settings.frame_generation_backend,
+        frame_generation_rtx_mode=settings.frame_generation_rtx_mode,
+        frame_generation_model_path=settings.frame_generation_model_path,
         upscale_model=settings.upscale_model,
         upscale_height=int(settings.upscale_height),
         upscale_strength=float(settings.upscale_strength),

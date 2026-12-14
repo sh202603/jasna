@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jasna import cli_modi  # +modi: the fork's options
 from jasna.cli_activation import run_activation_options
 from jasna.cli_downloads import ensure_dlss5_runtime, ensure_ltx_model
 from jasna.cli_parser import (
@@ -110,7 +111,6 @@ def _session_config_from_args(
         rtx_scale=int(args.rtx_scale),
         rtx_quality=str(args.rtx_quality).lower(),
         rtx_denoise=str(args.rtx_denoise).lower(),
-        rtx_deblur=str(args.rtx_deblur).lower(),
         vr_mode=str(args.vr_mode),
         vr_projection="auto",
         codec=codec,
@@ -133,6 +133,7 @@ def _session_config_from_args(
         fmp4=bool(args.fmp4),
         disable_progress=bool(args.no_progress),
         working_dir=Path(args.working_directory) if args.working_directory else None,
+        **cli_modi.session_config_fields(args, CLI_RESTORATION_MODELS),  # +modi (rtx_deblur included)
     )
 
 
@@ -591,6 +592,7 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     ):
         parser.error("--output must not be the --input file")
     segments_spec = str(args.segments).strip()
+    cli_modi.default_ltx_auto_split(args, CLI_RESTORATION_MODELS)  # +modi: off beside a window restorer
     routing = args.ltx_auto_split != 0
     if not 0 <= args.ltx_auto_split <= 100:
         parser.error("--ltx-auto-split must be a percentage from 0 to 100; 0 turns it off")
@@ -629,6 +631,10 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
             minimum = ".".join(map(str, LTX_MIN_LINUX_KERNEL))
             parser.error(f"LTX needs Linux kernel {minimum} or newer; this system runs {kernel}. "
                          "Update the system to use LTX.")
+        if restoration_backend == "ltx":  # +modi
+            model_option = f"--restoration-model-name {args.restoration_model_name}"
+            cli_modi.check_ltx_rtx_scale(parser, args, CLI_RESTORATION_MODELS, model_option)
+            cli_modi.check_ltx_window_restorer(parser, args, model_option, routing=routing)
         _reject_options_of_other_restoration_backend(parser, args, restoration_backend, routing=routing)
 
     return _CliPaths(input_video, output_video, lut_arg or None, input_is_image, input_is_dir)
@@ -784,7 +790,8 @@ def _run_post_export_action(args: argparse.Namespace) -> None:
 
 
 def _require_frame_generation_gpu(parser: argparse.ArgumentParser, args: argparse.Namespace, paths: _CliPaths) -> None:
-    if args.frame_generation == "none" or paths.input_is_image:
+    # +modi: only the RTX backend needs an RTX 40 series GPU; RIFE runs on every GPU.
+    if args.frame_generation == "none" or args.frame_generation_backend != "rtx" or paths.input_is_image:
         return
     from jasna.accelerator import supports_frame_generation
     from jasna.session_factory import FRAME_GENERATION_NEEDS_RTX_40
@@ -805,6 +812,8 @@ def _video_job_config(parser: argparse.ArgumentParser, args: argparse.Namespace,
     )
     if restoration_backend == "basicvsrpp" and not restoration_model_path.exists():
         parser.error(f"restoration model not found: {restoration_model_path}")
+    with _usage_errors(parser):
+        cli_modi.check_job_options(args, restoration_backend=restoration_backend)  # +modi
 
     codec = DEFAULT_CODEC if args.codec is None else args.codec
     with _usage_errors(parser):

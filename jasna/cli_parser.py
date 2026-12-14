@@ -5,6 +5,7 @@ import os
 from typing import get_args
 
 from jasna import __version__
+from jasna import cli_modi  # +modi: the fork's options
 from jasna.cli_help import CLI_HELP
 from jasna.post_export_action import POST_EXPORT_ACTIONS
 from jasna.session_config import (
@@ -24,7 +25,6 @@ from jasna.session_config import (
     LTX_DEFAULT_OVERLAP,
     LTX_DEFAULT_SEED,
     LTX_OVERLAP_CHOICES,
-    RTX_DEFAULT_DEBLUR,
     RTX_DEFAULT_DENOISE,
     RTX_DEFAULT_QUALITY,
     RTX_DEFAULT_SCALE,
@@ -219,8 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--secondary-restoration",
         type=str,
         default="none",
-        choices=get_args(SecondaryRestorationName),
-        help=CLI_HELP["secondary_restoration"],
+        choices=get_args(SecondaryRestorationName),  # +modi: the fork's names are in the Literal
+        help=CLI_HELP["secondary_restoration"] + cli_modi.SECONDARY_RESTORATION_HELP,
     )
 
     sd15 = parser.add_argument_group("SD 1.5 image restoration")
@@ -303,19 +303,21 @@ def build_parser() -> argparse.ArgumentParser:
     rtx.add_argument(
         "--rtx-deblur",
         type=str,
-        default=RTX_DEFAULT_DEBLUR,
+        default=None,  # +modi: resolved by cli_modi.rtx_deblur (LTX windows sharpen through this pass)
         choices=get_args(RtxLevelName),
-        help=CLI_HELP["rtx_deblur"],
+        help=cli_modi.RTX_DEBLUR_HELP,
     )
+    cli_modi.add_rtx_arguments(rtx)  # +modi
 
     upscale = parser.add_argument_group("Upscale whole video")
     upscale.add_argument(
         "--upscale",
         type=str,
         default="none",
-        choices=list(get_args(UpscaleModelName)),
-        help=CLI_HELP["upscale"],
+        choices=[*get_args(UpscaleModelName), *cli_modi.UPSCALE_CHOICES],  # +modi
+        help=CLI_HELP["upscale"] + cli_modi.UPSCALE_HELP,
     )
+    cli_modi.add_upscale_arguments(upscale)  # +modi
     upscale.add_argument(
         "--upscale-height",
         type=int,
@@ -408,6 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=CLI_HELP["tvai_denoise"],
     )
+    cli_modi.add_secondary_groups(parser)  # +modi
 
     detection = parser.add_argument_group("Detection")
     detection.add_argument(
@@ -423,7 +426,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="",
         help=(
-            CLI_HELP["detection_model_path"]
+            CLI_HELP["detection_model_path"] + cli_modi.DETECTION_MODEL_PATH_HELP  # +modi
         ),
     )
     detection.add_argument(
@@ -553,9 +556,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--frame-generation",
         type=str,
         default="none",
-        choices=get_args(FrameGenerationName),
+        choices=get_args(FrameGenerationName),  # +modi: 4x is in the Literal
         help=CLI_HELP["frame_generation"],
     )
+    cli_modi.add_frame_generation_arguments(encoding)  # +modi
     encoding.add_argument(
         "--fmp4",
         action="store_true",
