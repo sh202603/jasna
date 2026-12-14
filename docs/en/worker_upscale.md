@@ -200,7 +200,10 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
   what it expects to take, and the worker puts the cache on the GPU only when it fits beside that.
   The expectation comes from measurements: a part that grows with the output pixels, the decode
   of an LTX window (2.5 GiB at 512 px, 7.0 GiB at 768 px) and 1 GiB to spare. An explicit `gpu`
-  or `cpu` skips this.
+  or `cpu` skips this. On Windows the worker reads the free memory of the whole card (NVML), and
+  decides also when jasna expects to take nothing (since 2026-12-14): under WDDM `cudaMemGetInfo`
+  does not count other processes, so it does not see what jasna itself uses
+  ([Weight streaming measured on Windows](#weight-streaming-measured-on-windows)).
 - **Generating above 2160p.** 720p to 2160p generates 5120x2880 at 4x and shrinks it; 1440p to
   2160p generates the same size at 2x. The cache is about 1.8 times that of 2160p, so such a
   video gets a warning when it starts. These combinations have not been measured.
@@ -539,9 +542,13 @@ whole-card peak is the maximum of `nvidia-smi` polled every 0.5 seconds and incl
 - **Where the K/V cache went.** LTX at 1620x1080 without weight streaming had it on the GPU (in
   host memory on Linux). The other rows match Linux. The free VRAM the worker read was 2.2 to
   3.2 GiB higher than in the Linux runs of the same clips, though (13.8 GiB at 3240x2160 with
-  weight streaming, 10.6 to 11.6 GiB on Linux). The desktop holds more on Windows, so the reading
-  on Windows may leave out what jasna itself uses. If so, a cache of a size that goes to host
-  memory on Linux stays on the GPU on Windows.
+  weight streaming, 10.6 to 11.6 GiB on Linux). On 2026-12-14 it was confirmed that under Windows
+  (WDDM) `cudaMemGetInfo` does not count what other processes use (RTX 5060 Ti: while another
+  process held 4 GiB and 8 GiB the reading stayed at 14.81 GiB and only `nvidia-smi`'s figure rose;
+  the reading process's own allocations do show). So on Windows a cache of a size that goes to
+  host memory on Linux stayed on the GPU. On Windows the worker now decides from the free memory
+  of the whole card (NVML; see "The place of the K/V cache leaves room for jasna" in
+  [How RelayVSR runs](#how-relayvsr-runs)). The placements in this table are from before the fix.
 - 768 px windows with `--secondary-restoration relayvsr` without weight streaming, and `on` with
   an old checkout, were refused at startup with the same messages as on Linux. `auto` with an old
   checkout kept the weights on the GPU and finished.
@@ -571,6 +578,26 @@ card (`nvidia-smi` polled every 0.5 s).
   revision (3 to 5 s). Row 2, which generates the most pixels, is 5 to 8 % shorter with `3decc41`.
   VRAM and the worker's host memory do not change.
 - A checkout at `d21ecae` or later gives the same results without an update.
+
+On Windows (RTX 5060 Ti 16 GB, 2026-12-14, `0.13.1+modi`) the four cases that use RelayVSR
+completed at `3decc41` with the defaults, with the expected frame counts. The two revisions were
+not compared. Each case ran once; times are the wall clock of the whole process, GPU is the peak
+of the whole card (including about 2 GiB of other applications). The right column ran after the
+K/V cache decision above was changed to NVML.
+
+| Case | Before the fix | After the fix |
+|---|---|---|
+| `--upscale relayvsr` in the same run as BasicVSR++, 890 frames of 720x480 to 1620x1080 | 130 s, 9.1 GiB | 95 s, 8.5 GiB |
+| `--restoration-model-name none --upscale relayvsr`, 300 frames of 1920x1080 to 2560x1440 | 151 s, 8.4 GiB | 139 s, 7.8 GiB |
+| LTX (kukkiri's weights) with `--upscale relayvsr`, 890 frames of 720x480 to 1080x720 | 157 s, 13.3 GiB | 171 s, 13.5 GiB |
+| LTX (kukkiri's weights) with `--secondary-restoration relayvsr`, 890 frames of 720x480 | 173 s, 13.9 GiB | not run |
+
+- **The K/V cache of `--upscale` went to the same place before and after the fix** (GPU, host
+  memory, GPU from the top). In row 2 the decision line read 14.0 GiB free before the fix and
+  12.4 GiB (the whole card) after it.
+- The 35 s between before and after in row 1 is not from the fix, as the placement is the same.
+  Its cause was not looked into.
+- The times are longer than on Linux because of the GPU (RTX 5060 Ti against RTX 5080).
 
 The same three cases ran once each at `3decc41` with the K/V cache placed explicitly,
 `--relayvsr-kv-cache gpu` and `cpu`. Each cell lists the time, the peak of the whole card and the
@@ -603,9 +630,9 @@ peak host memory (RSS) of the worker.
 - The `bf16` weights beside LTX (only one BasicVSR++ case, measured on Windows).
 - A system where the OS refuses to lock the memory.
 - `auto` turning weight streaming off because host memory is short.
-- Whether the free VRAM the worker reads on Windows includes what other processes use, and a
-  run at an in-between output where the K/V cache rule would then be too lenient (LTX with 720p
-  input to 1440p, for example).
+- On Windows, a run at an in-between output where the change to NVML moves the K/V cache (LTX
+  with 720p input to 1440p, for example). That the reading leaves out other processes was
+  confirmed and fixed on 2026-12-14.
 
 The user looked at the two outputs that weight streaming made possible (LTX from 1920x1080 to
 3840x2160, and 768 px windows redrawn with `--secondary-restoration relayvsr`) and found nothing

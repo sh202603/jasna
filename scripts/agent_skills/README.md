@@ -59,10 +59,12 @@ of the guide), not of the skills.
 
 ## Status
 
-These skills match the guide of `0.13.1+modi`, and that version has not been run on Windows yet
-(what changed from the previous one: the mmengine patch step and the GNU patch check of
-`preflight.ps1` are gone, and the update section is read for removed features and for changed
-commands). The `0.13.0+modi` version of the Japanese skill was run on Windows for a new
+These skills match the guide of `0.13.1+modi` (what changed from the previous one: the mmengine
+patch step and the GNU patch check of `preflight.ps1` are gone, and the update section is read for
+removed features and for changed commands). For that version the skills have not been followed end
+to end on Windows; the update of Section 9 of the guide was run by hand (2026-12-14, Windows 11,
+RTX 5060 Ti), and `preflight.ps1` ran under Windows PowerShell 5.1 and PowerShell 7 with the same
+output. The `0.13.0+modi` version of the Japanese skill was run on Windows for a new
 setup (2026-12-06, Windows 11, RTX 5080): `preflight.ps1` under Windows PowerShell 5.1 and
 PowerShell 7, then S2 to S8 in a fresh workspace, with no block of the guide changed and no
 disagreement between the skill and the guide. The update path ("updating from the previous

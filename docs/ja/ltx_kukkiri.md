@@ -115,7 +115,7 @@ kukkiri が読み込み時にしている結合と同じ式です。
 LoRA の掛からないテンソルは、2 つの transformer でビット単位で同じでした。
 
 スクリプトは最後に、変換が各層の出力に加える相対誤差の最大値を表示します。
-0.014 前後なら正常です（v1.1 は Linux で 0.0143。v1 は Linux で 0.0142、Windows で 0.0144）。
+0.014 前後なら正常です（v1.1 は Linux で 0.0143、Windows で 0.0144。v1 は Linux で 0.0142、Windows で 0.0144）。
 RTX 5080 では 15 秒から 19 秒、RTX 5060 Ti では 40 秒（v1）で終わります。
 
 ### LoRA の強さを変える（`--lora-strength`）
@@ -333,7 +333,8 @@ gate の射影には LoRA が掛からず、共有の transformer のままで�
 
 ## 状態
 
-- **Linux**（RTX 5080、2026-12-14、v0.13.1 ベース、`kiyo-ltx-v1.1`）: 変換は INT8 が誤差 0.0143 で 19 秒、NVFP4 が 0.0999 で 15 秒でした。480p の 30 秒素材（890 フレーム）は 512 px、`--ltx-auto-split 0`、`--secondary-restoration relayvsr`、`--ltx-fast` の 4 通り、1080p の 30 秒素材（899 フレーム）は 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` の 3 通りで完走し、フレーム数は入力と一致しました（どれも 9 window）。512 px で denoise は 0.81 秒 / window-step、decode は 0.74 秒 / window（768 px は 2.26 秒と 1.65 秒、`--ltx-fast` の denoise は 0.59 秒）で、同じ日の v1 の実行と同じです。カード全体の VRAM の最大も同じ水準でした（INT8 は 13.7 から 14.4 GB、`--ltx-fast` は 10.5 GB）。同じ素材と設定での v1 の出力との差は、輝度の PSNR で 42.7 から 45.7 dB でした（v1 を 2 回実行したときの差は 46 から 50 dB）。`--lora-strength 0.8` で変換したモデルも 480p の素材で完走し、強さ 1 の出力との差は 輝度の PSNR で 46.1 dB でした。v1.1 の出力は、利用者が同じ素材の v1 の出力と目視で比べ、この 2 本の素材では大きな違いはありませんでした。Windows では実行していません。
+- **Linux**（RTX 5080、2026-12-14、v0.13.1 ベース、`kiyo-ltx-v1.1`）: 変換は INT8 が誤差 0.0143 で 19 秒、NVFP4 が 0.0999 で 15 秒でした。480p の 30 秒素材（890 フレーム）は 512 px、`--ltx-auto-split 0`、`--secondary-restoration relayvsr`、`--ltx-fast` の 4 通り、1080p の 30 秒素材（899 フレーム）は 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` の 3 通りで完走し、フレーム数は入力と一致しました（どれも 9 window）。512 px で denoise は 0.81 秒 / window-step、decode は 0.74 秒 / window（768 px は 2.26 秒と 1.65 秒、`--ltx-fast` の denoise は 0.59 秒）で、同じ日の v1 の実行と同じです。カード全体の VRAM の最大も同じ水準でした（INT8 は 13.7 から 14.4 GB、`--ltx-fast` は 10.5 GB）。同じ素材と設定での v1 の出力との差は、輝度の PSNR で 42.7 から 45.7 dB でした（v1 を 2 回実行したときの差は 46 から 50 dB）。`--lora-strength 0.8` で変換したモデルも 480p の素材で完走し、強さ 1 の出力との差は 輝度の PSNR で 46.1 dB でした。v1.1 の出力は、利用者が同じ素材の v1 の出力と目視で比べ、この 2 本の素材では大きな違いはありませんでした。
+- **Windows**（RTX 5060 Ti、2026-12-14、v0.13.1 ベース、`kiyo-ltx-v1.1`）: 変換は INT8 が誤差 0.0144 で 36 秒、NVFP4 が 0.1023 で 26 秒でした。480p の 30 秒素材（890 フレーム）は 512 px、`--secondary-restoration relayvsr`、`--ltx-fast` の 3 通り、1080p の 30 秒素材（899 フレーム）は 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` の 3 通りで完走し、フレーム数は入力と一致しました。実行時間は 81 秒から 171 秒、カード全体の VRAM の最大は 11.9 から 14.5 GB です。出力の設定タグには v1.1 の `weights_source` が入りました。利用者が同じ素材の v1 の出力と目視で比べ、この素材では同等の水準でした。
 - **Linux**（RTX 5080、2026-11-27、v0.12.4 ベース）: 同梱のテストクリップ（1080p、30 fps、10 秒）と、crop が 512 px を超える 1080p の 30 秒素材（899 フレーム、9 window）が完走し、フレーム数は入力と一致しました。30 秒素材の LTX 部分は、既定の 512 px canvas で 40 秒（denoise 0.85 秒 / window-step、decode 0.99 秒 / window）、`--ltx-large-canvas` の 768 px で 102 秒（同 2.37 秒、2.35 秒）でした。VRAM の最大はどちらも 13.3 GB です。LTX は空いている VRAM をブロックの常駐に使うので（48 ブロック中 37）、この値は必要量ではありません。
 - **upstream 形式のモデルへの影響なし**: 自前学習のモデル（diffusion VAE）を、この変更の前後のコードで同じ条件で実行した出力は、ビット単位で一致しました。
 - **Windows**（RTX 5060 Ti、2026-11-27、v0.12.3 ベース）: 480p から 1080p、24 から 59.94 fps の 8 本（10 秒から 355 秒）が完走し、フレーム数と長さは入力と一致しました。denoise は 1 step 約 2.05 秒でした。利用者の目視では、自前の IC-LoRA モデルよりよく復元できていました。

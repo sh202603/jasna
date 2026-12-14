@@ -264,7 +264,7 @@ stay where they are.
 This update is a light one: nothing is built again and no feature was
 removed. The steps and commands are in Sections 9.1 to 9.5 of the guide; this
 part only lists what an agent has to watch. The update section of
-`0.13.1+modi` has not been run on Windows yet.
+`0.13.1+modi` was run by hand on Windows (2026-12-14), not through this skill.
 
 **Ask these together before you start.**
 

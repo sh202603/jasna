@@ -183,7 +183,9 @@ Using a License code means you accept the
   sample skills (English and Japanese) that make an AI coding agent run the
   Windows guide step by step, for a new setup or an update. Both a new
   setup and an update were run with their `0.13.0+modi` version on Windows
-  (2026-12-06); the `0.13.1+modi` version has not been run yet.
+  (2026-12-06). For `0.13.1+modi`, the update of the guide was run on Windows
+  (2026-12-14) and `preflight.ps1` under PowerShell 5.1 and 7, but the skills
+  were not followed end to end.
 
 ## Licensing
 
