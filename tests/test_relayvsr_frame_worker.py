@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -43,6 +44,11 @@ _FAKE_SESSION = textwrap.dedent(
     if FREE is not None:
         torch.cuda.mem_get_info = lambda device=None: (int(float(FREE) * 2**30), 16 * 2**30)
         torch.cuda.memory_reserved = torch.cuda.memory_allocated = lambda device=None: 0
+
+        def no_properties(device=None):  # keeps the worker's NVML reading off the real card on Windows
+            raise RuntimeError("a stand-in card")
+
+        torch.cuda.get_device_properties = no_properties
 
     class Stream:
         stride = 2
@@ -247,6 +253,77 @@ def test_a_named_kv_cache_place_ignores_the_parents_reserve(site, caplog):
         assert _placed(worker, caplog, 100) == "gpu"
     finally:
         worker.close()
+
+
+class _Card:
+    """A stand-in ``torch`` for ``_kv_cache_beside``: CUDA's view says ``view_gib`` free, nothing cached."""
+
+    def __init__(self, view_gib):
+        self.cuda = SimpleNamespace(
+            mem_get_info=lambda device: (int(view_gib * 2**30), 16 * 2**30),
+            memory_reserved=lambda device: 0,
+            memory_allocated=lambda device: 0,
+        )
+
+
+def _stream():
+    # A 4 GiB cache; 2x2 pixels keep the headroom at RelayVSR's 1 GiB plus a few bytes.
+    return SimpleNamespace(
+        device=SimpleNamespace(type="cuda"), stride=2, scale=1, wan_kv_cache_bytes=lambda h, w: 4 * 2**30
+    )
+
+
+@pytest.mark.parametrize(
+    ("view_gib", "card_gib", "reserve_gib", "place"),
+    [
+        (12, None, 0, "auto"),  # no NVML (Linux): RelayVSR decides, as before
+        (12, None, 4, "auto"),  # CUDA's view fits the cache beside the reserve
+        (12, None, 8, "cpu"),
+        (12, 8, 0, "auto"),  # Windows: the card has room even with the parent's use counted
+        (12, 4.5, 0, "cpu"),  # Windows: the parent holds what CUDA's view misses, even without a reserve
+        (12, 8, 3.5, "cpu"),
+    ],
+)
+def test_the_kv_cache_check_reads_the_whole_cards_free_memory_when_nvml_answers(
+    monkeypatch, view_gib, card_gib, reserve_gib, place
+):
+    monkeypatch.setattr(
+        relayvsr_frame_worker, "_nvml_free_bytes",
+        lambda torch, device: None if card_gib is None else int(card_gib * 2**30),
+    )
+    monkeypatch.setattr(relayvsr_frame_worker, "_log", lambda message: None)
+    assert relayvsr_frame_worker._kv_cache_beside(_stream(), _Card(view_gib), 2, 2, int(reserve_gib * 2**30)) == place
+
+
+def test_nvml_is_read_only_on_windows_and_a_failed_reading_is_none(monkeypatch):
+    def no_card(device):
+        raise AssertionError("no such device")
+
+    fake_torch = SimpleNamespace(cuda=SimpleNamespace(get_device_properties=no_card))
+    monkeypatch.setattr(relayvsr_frame_worker.sys, "platform", "linux")
+    assert relayvsr_frame_worker._nvml_free_bytes(fake_torch, "cuda:0") is None
+    monkeypatch.setattr(relayvsr_frame_worker.sys, "platform", "win32")
+    assert relayvsr_frame_worker._nvml_free_bytes(fake_torch, "cuda:0") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not torch.cuda.is_available(), reason="NVML on a Windows NVIDIA card")
+def test_nvml_counts_memory_another_process_holds_on_windows():
+    import subprocess
+
+    device = torch.device("cuda:0")
+    before = relayvsr_frame_worker._nvml_free_bytes(torch, device)
+    assert before is not None
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "import sys, torch; x = torch.ones(1 << 30, dtype=torch.uint8, device='cuda'); "
+         "print('held', flush=True); sys.stdin.readline()"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        during = relayvsr_frame_worker._nvml_free_bytes(torch, device)
+    finally:
+        holder.communicate("\n", timeout=60)
+    assert before - during >= 3 * 2**30 // 4  # the other process's 1 GiB shows (other programs move it a little)
 
 
 def test_defaults_are_relayvsrs():

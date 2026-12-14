@@ -134,23 +134,57 @@ def _state(stream) -> dict:
     }
 
 
+def _nvml_free_bytes(torch, device) -> int | None:
+    """Windows: VRAM free on the whole card as NVML counts it, other processes' use included; None
+    elsewhere and when NVML cannot answer. Under WDDM ``cudaMemGetInfo`` counts this process's
+    allocations only, so it misses what the parent jasna holds (as ``jasna.windows_gpu_memory``
+    does in the parent; this file cannot import jasna)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class _Memory(ctypes.Structure):
+        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+    try:
+        props = torch.cuda.get_device_properties(device)
+        nvml = ctypes.WinDLL("nvml.dll")
+        handle, memory = ctypes.c_void_p(), _Memory()
+        if (
+            nvml.nvmlInit_v2()
+            or nvml.nvmlDeviceGetHandleByUUID(f"GPU-{props.uuid}".encode(), ctypes.byref(handle))
+            or nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory))
+        ):
+            return None
+    except Exception:  # a reading, not a requirement: no NVML, an old driver, a device torch cannot name
+        return None
+    # A total far below CUDA's is not this card's pool (jasna.windows_gpu_memory, GB10 and friends).
+    return None if memory.total * 20 < props.total_memory * 19 else int(memory.free)
+
+
 def _kv_cache_beside(stream, torch, height: int, width: int, reserve: int) -> str:
     """``--kv-cache auto`` for one video: ``"cpu"`` when the cache does not fit beside the
     ``reserve`` bytes the parent will still take, else ``"auto"`` (RelayVSR decides at the first
-    frame, by the rule repeated here: ``StreamingSession.resolve_wan_kv_cache``)."""
-    if reserve <= 0 or stream.device.type != "cuda":
+    frame, by the rule repeated here: ``StreamingSession.resolve_wan_kv_cache``). On Windows the
+    free memory is NVML's device-wide figure, and the check runs also without a ``reserve``:
+    RelayVSR's own check reads ``cudaMemGetInfo``, which does not see the parent there."""
+    if stream.device.type != "cuda":
+        return "auto"
+    device_free = _nvml_free_bytes(torch, stream.device)
+    if reserve <= 0 and device_free is None:
         return "auto"
     stride = stream.stride
     padded_h, padded_w = height + (-height) % stride, width + (-width) % stride
-    free, _ = torch.cuda.mem_get_info(stream.device)
+    free = torch.cuda.mem_get_info(stream.device)[0] if device_free is None else device_free
     free += torch.cuda.memory_reserved(stream.device) - torch.cuda.memory_allocated(stream.device)
     headroom = 2**30 + 320 * (stream.scale * padded_h) * (stream.scale * padded_w)
     needed = stream.wan_kv_cache_bytes(padded_h, padded_w)
     if needed + headroom + reserve <= free:
         return "auto"
+    where = "free" if device_free is None else "free on the card (NVML)"
     _log(
         f"K/V cache in host memory: {needed / 2**30:.1f} GiB and {headroom / 2**30:.1f} GiB of headroom do not "
-        f"fit beside the {reserve / 2**30:.1f} GiB the parent reserves ({free / 2**30:.1f} GiB free)"
+        f"fit beside the {reserve / 2**30:.1f} GiB the parent reserves ({free / 2**30:.1f} GiB {where})"
     )
     return "cpu"
 
