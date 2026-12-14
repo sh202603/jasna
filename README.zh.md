@@ -7,7 +7,28 @@
 Jasna 使用显卡修复视频和图片里的马赛克。使用 BasicVSR++ 修复视频是免费的。
 LTX 和静态图片修复功能供支持者使用。
 
-<img width="1280" height="820" alt="Jasna main window" src="assets/jasna-main-window.png" />
+> ### ⚙️ 这是 Jasna 的 `+modi` 分支
+>
+> ## ⚠️ 仅由公开源码构建。LTX 修复仅限自训练模型。
+>
+> **本分支只包含 Jasna 源码中公开的部分。** 私有子模块 `jasna/protection`（许可证激活以及加密的支持者模型的解密）**不在其中**，因此 **UNet 4x 和 SD 1.5 在本构建中不可用，LTX 仅能使用自训练模型或转换后的公开权重**。LTX 模型权重以加密形式（`.enc`）分发，只有官方发布版能解密：使用发布版权重时，`--restoration-model-name ltx` 和 GUI 的 LTX 模式在这里会失败，`--ltx-trial` 只测速度、不做任何修复。如需发布版 LTX 权重或支持者模型，请使用官方 [**Kruk2/jasna**](https://github.com/Kruk2/jasna) 发布版。不过 jasna 的 LTX 推理路径本身是公开代码，可以加载明文 safetensors：[docs/en/ltx_lora_training.md](docs/en/ltx_lora_training.md)（英文）介绍如何用公开的 LTX-2.3 检查点和在马赛克/原图对上训练的 IC-LoRA 为其构建模型。其他一切（检测、BasicVSR++ 修复、RTX/TVAI 二级修复、区间编辑器、VR180、流媒体、导出后操作）均正常工作。
+>
+> 基于上游 [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.1** 的改版构建，新增：
+>
+> - **BasicVSR++ 的二级修复**：**SwiftVR**（`--secondary-restoration swiftvr-inline`）和 **SwiftVR distill**（`swiftvr-distill`），均仅限 CLI；以及 **RTX Super Res** 的两个额外参数（`--rtx-strength`、`--rtx-highbitrate`）。参见 [docs/en/swiftvr.md](docs/en/swiftvr.md)。
+> - **LTX 窗口锐化**（LTX 模型 + `--secondary-restoration rtx-super-res`）：在 LTX 的合成阶段、LTX 自身混合之前，对每个窗口画布施加 RTX Super Res 的 deblur。上游也有这个选项，但只作用于被放大的窗口，且默认不做 deblur；本分支作用于所有窗口，deblur 默认为 `low`。仅适用于本构建能加载的 LTX 权重（明文 safetensors，而非加密的发布版权重）。参见 [docs/en/changes_vs_upstream.md §3.3](docs/en/changes_vs_upstream.md#33-sharpening-ltx-windows---secondary-restoration-rtx-super-res)。
+> - **用 SwiftVR / RelayVSR 重绘 LTX 窗口**（LTX 模型 + `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr`，仅 CLI）：在 LTX 的合成阶段把每个窗口以 2 倍重绘。它在 LTX transformer 离开 GPU 之后运行，因此完整的 SwiftVR 模型和 RelayVSR 在 512 px 画布下都能放进 16 GB 显卡。这类任务在未指定 `--ltx-auto-split` 时会自动将其关闭。参见 [docs/en/changes_vs_upstream.md §3.4](docs/en/changes_vs_upstream.md#34-secondary-restorers-that-redraw-ltx-windows-swiftvr-inline--swiftvr-distill--relayvsr)。
+> - **训练自己的 LTX 模型**（`scripts/ltx_lora_training/`）：把公开的 LTX-2.3 检查点（例如 Sulphur-2-base）转换成 jasna 的 LTX 文件格式，并用 Musubi Tuner 的 LTX-2 分支在马赛克/原图窗口对上训练 IC-LoRA，使 LTX 路径能在本构建可加载的模型上运行。它能修复马赛克，但比发布版模型更柔。参见 [docs/en/ltx_lora_training.md](docs/en/ltx_lora_training.md)。
+> - **kukkiri 的 LTX 权重**（`scripts/ltx_lora_training/convert_kukkiri_ltx.py`）：把 [kukkiri](https://github.com/treehog2/kukkiri) 以明文公开的马赛克修复用 LTX-2.5 权重转换成 LTX 路径可加载的模型文件夹（`--restoration-model-name ltx --restoration-model-path <文件夹>`）。权重不包含在 jasna 中。参见 [docs/en/ltx_kukkiri.md](docs/en/ltx_kukkiri.md)。
+> - **帧生成**：在上游的 2x 之外，增加 `--frame-generation` 4x、与 RTX Video Frame Generation 并列的 RIFE 后端，以及 RTX 质量模式。参见 [docs/en/frame_generation.md](docs/en/frame_generation.md)。
+> - **用 SwiftVR / RelayVSR 做整帧放大**（`--upscale swiftvr` / `relayvsr`，仅 CLI）：与上游的放大模型并列使用。配合上游的 `--restoration-model-name none`，也可用于已修复的视频。参见 [docs/en/worker_upscale.md](docs/en/worker_upscale.md)。
+> - **在 Windows on ARM 上从源码运行**（来自用户的 pull request，本分支未在实机上验证）：用于切换检测和 LTX kernel 的环境变量（需手动开启），以及仅在 Windows on ARM 上生效的文件读取方式和 kernel 配置。x64 上的行为不变。参见 [docs/en/changes_vs_upstream.md §9](docs/en/changes_vs_upstream.md#9-windows-on-arm)（英文）。
+>
+> **从 `0.13.0+modi` 更新？** 本分支的功能没有移除。同一条命令的变化有：LTX 的 `--ltx-auto-split` 现在默认开启，`--ltx-previous-models` 改为模型名 `ltx-v1` / `ltx-4step-v1`，不再安装 mmengine（见[变更说明的附录 D](docs/en/changes_vs_upstream.md#appendix-d-changes-since-0130modi)，英文）。更新步骤见构建指南第 9 节（[Linux](docs/en/building_linux.md#9-updating-from-0130modi)、[Windows](docs/en/building_windows.md#9-updating-from-0130modi)，英文）。如果从 `0.12.4+modi` 或更早的版本更新，请先阅读[附录 C](docs/en/changes_vs_upstream.md#appendix-c-consolidation-since-0124modi)（英文）：其中列出 `0.13.0+modi` 移除的功能，以及如何停留在旧版本（标签 `modi-v0124-final`）。
+>
+> - **与上游的完整变更:** [docs/en/changes_vs_upstream.md](docs/en/changes_vs_upstream.md)（英文），按层级整理并附各功能的状态；各功能的指南见下方的[`+modi` 指南](#高级用法)。
+> - **从源码运行。** 请按构建指南（[Linux](docs/en/building_linux.md)、[Windows](docs/en/building_windows.md)，英文）安装本分支；Windows 可用 `scripts/build_nuitka.py` 构建实验性的打包版本（[docs/en/frozen_build.md](docs/en/frozen_build.md)）。
+> - **源码（本分支）:** [sh202603/jasna @ `modi`](https://github.com/sh202603/jasna/tree/modi)
 
 ## 要求
 
@@ -138,6 +159,23 @@ Jasna 是免费的。你的支持用于训练新模型，主要是租用 GPU。�
 - [区间编辑器](docs/zh/segments.md) · [VR180](docs/zh/vr180.md) · [视频与输出设置](docs/zh/advanced_processing.md)
 - [命令行](docs/zh/cli.md) · [云 GPU](docs/zh/cloud.md) · [流媒体](docs/zh/streaming.md) · [基准测试](benchmarks/)
 - [从源代码运行](docs/en/development.md)（英文）可使用免费的 BasicVSR++。支持者模型需要官方发行版。
+
+**`+modi` 指南**（本分支的功能；仅有英文和日文版）：
+
+- [与上游的变更](docs/en/changes_vs_upstream.md)：按层级列出 modi 的全部功能、状态、
+  兼容矩阵、rebase 历史、自 `0.13.0+modi` 起的变化，以及自 `0.12.4+modi` 起移除的功能。
+- [SwiftVR / SwiftVR distill](docs/en/swiftvr.md) 二级修复：外部扩散模型（仅 CLI）。
+- [训练自己的 LTX 模型](docs/en/ltx_lora_training.md)：转换公开的 LTX-2.3 检查点，并为 jasna 的
+  LTX 路径训练 IC-LoRA（已在 Linux 上验证）。
+- [使用 kukkiri 的 LTX 权重](docs/en/ltx_kukkiri.md)：转换公开的马赛克修复用 LTX-2.5 权重，
+  并在 jasna 的 LTX 路径上运行。
+- [帧生成](docs/en/frame_generation.md)：`--frame-generation` 2x/4x、RIFE 与 RTX 后端。
+- [用 SwiftVR / RelayVSR 做整帧放大](docs/en/worker_upscale.md)：`--upscale swiftvr` / `relayvsr`，
+  也可用于已修复的视频。
+- [在 Linux 上构建](docs/en/building_linux.md)、[在 Windows 上构建](docs/en/building_windows.md)、
+  [Windows 打包版本](docs/en/frozen_build.md)：从源码安装与打包。
+- [用于 Windows 构建指南的代理技能](scripts/agent_skills/README.md)：让 AI 编码代理按步骤执行
+  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。面向 `0.13.0+modi` 的版本，全新安装和更新均已在 Windows 上实际运行并确认（2026-12-06）；面向 `0.13.1+modi` 的版本尚未运行。
 
 ## 许可证
 

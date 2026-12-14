@@ -63,7 +63,7 @@ $env:TEMP = 'Z:\Temp'
 | `--ltx-vae-decoder` | `auto` | LTX：LTX の結果を動画に戻す方法。`full`、`half`、`max`（上と同じ）。`auto`: `ltx-basic` は `max`、それ以外は `full`。アプリの **LTX デコーダー**と同じです。 |
 | `--ltx-seed` | `20260923` | LTX：シードを変えると結果が少し変わります。同じシードなら同じ結果になります。 |
 | `--ltx-trial` / `--no-ltx-trial` | オフ | LTX：モデルやライセンスなしで速度を試します。動画は復元されません。 |
-| `--ltx-auto-split` | `9` | LTX：大きなモザイク（動画の高さのこの割合以上。高さは最大 1080 ピクセルとして計算）を LTX、小さなものを BasicVSR++ で復元します。`0` ですべて LTX で復元します。`--denoise` は小さなモザイクに効きます。[LTX のオプション](models.md#ltx-のオプション)を参照。 |
+| `--ltx-auto-split` | `9` | LTX：大きなモザイク（動画の高さのこの割合以上。高さは最大 1080 ピクセルとして計算）を LTX、小さなものを BasicVSR++ で復元します。`0` ですべて LTX で復元します。`--denoise` は小さなモザイクに効きます。[LTX のオプション](models.md#ltx-のオプション)を参照。 *(+modi)* `--secondary-restoration` が `swiftvr-inline`、`swiftvr-distill`、`relayvsr` のときは、指定が無ければ `0` になります。 |
 | `--compile-basicvsrpp` / `--no-compile-basicvsrpp` | オン | BasicVSR++ をお使いの GPU 向けに準備します。約 3 倍速く、VRAM はほとんど増えません。初回は 15～60 分かかります。NVIDIA のみ。詳しくは[調整ガイド](tuning.md)。 |
 | `--max-clip-size` | `90` | 一度に復元するフレーム数。大きいほど安定して速くなりますが、VRAM を多く使います。収まる最大の値を使ってください。 |
 | `--temporal-overlap` | `8` | 隣り合うクリップが共有するフレーム数で、つなぎ目のちらつきを隠します。`8`～`20` が目安で、`--max-clip-size` の半分未満にしてください。BasicVSR++ のみ。 |
@@ -109,17 +109,29 @@ jasna --input video.mp4 --scan-output video.scan.json
 
 | オプション | デフォルト | 説明 |
 | ------ | ------- | ----- |
-| `--secondary-restoration` | `none` | `unet-4x`（NVIDIA・AMD）、`tvai`、または `rtx-super-res`（NVIDIA）。詳しくは[モデル](models.md)。 |
+| `--secondary-restoration` | `none` | `unet-4x`（NVIDIA・AMD）、`tvai`、または `rtx-super-res`（NVIDIA）。詳しくは[モデル](models.md)。*(+modi)* さらに `swiftvr-inline`（SwiftVR、`--swiftvr-repo` が必要）と `swiftvr-distill`（実験的。SwiftVR から蒸留した小さな 2 倍モデルを jasna のプロセス内で動かす。`model_weights/` に `swiftvr-distill.pt` が必要）。詳細: [swiftvr.md](swiftvr.md)。 LTX ジョブの `rtx-super-res` は、拡大される window だけでなく全 window を deblur パス（既定 `low`）で鮮明化します。詳細: [changes_vs_upstream.md §3.3](changes_vs_upstream.md#33-ltx-の-window-の鮮明化--secondary-restoration-rtx-super-res)。 LTX モデルでは `swiftvr-inline`、`swiftvr-distill`、`relayvsr`（RelayVSR、`--relayvsr-repo` が必要。この使い方専用）で、compose 段の各 LTX window を 2 倍に描き直せます。この 3 つは `--ltx-auto-split` と組み合わせられないので、`--ltx-auto-split` の指定が無ければ自動で 0 にし（その旨を表示します）、0 より大きい値を付けるとエラーになります。`--relayvsr-*` の各オプションは [worker_upscale.md](worker_upscale.md#relayvsr-に必要なもの) と同じ意味です。詳細: [changes_vs_upstream.md §3.4](changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr)。 |
 | `--rtx-scale` | `4` | RTX Super Res の拡大倍率（`2` または `4`）。BasicVSR++ のみ：LTX では常に `2`。 |
 | `--rtx-quality` | `high` | `low`、`medium`、`high`、`ultra`。 |
 | `--rtx-denoise` | `medium` | `none`、`low`、`medium`、`high`、`ultra`。 |
-| `--rtx-deblur` | `none` | `none`、`low`、`medium`、`high`、`ultra`。 |
+| `--rtx-deblur` | `none` | `none`、`low`、`medium`、`high`、`ultra`。*(+modi)* LTX の window では deblur パスが鮮明化を担うので、LTX ジョブの `--secondary-restoration rtx-super-res` では既定が `low`。 |
+| `--rtx-strength` | `1.0` | *(+modi)* RTX の各パス（拡大、ノイズ除去、ブレ除去）の効果の強さ。`0.0`〜`1.0`、低いほど未処理の画に近づく。`nvidia-vfx` 0.2.0.0 以降が必要。 |
+| `--rtx-highbitrate` | オフ | *(+modi)* 高ビットレートのクリーンなソース向け RTX 拡大モデル（`HIGHBITRATE_*`、圧縮アーティファクト抑制なし）を使う。オプトイン。テストクリップの目視では問題なし、効果は素材依存。 |
 | `--tvai-ffmpeg-path` | Topaz のデフォルトインストールパス | Topaz Video の `ffmpeg.exe` のパス（Windows のみ）。 |
 | `--tvai-model` | `iris-2` | 例: `iris-2`、`prob-4`、`iris-3`。 |
 | `--tvai-scale` | `4` | 出力サイズは `256*scale`。`1` = 拡大なし。 |
 | `--tvai-args` | `--help` を参照 | 追加の `tvai_up` パラメータ。 |
 | `--tvai-workers` | `2` | 並列で動かす TVAI ffmpeg ワーカー数。 |
 | `--tvai-denoise` | オフ | Topaz モデルの前にノイズを除去します。遅くなり、VRAM を多く使います。 |
+| `--swiftvr-repo` | — | *(+modi)* SwiftVR checkout のパス。`swiftvr-inline` と `--upscale swiftvr` で必須。fork [`sh202603/SwiftVR`](https://github.com/sh202603/SwiftVR)（`modi` ブランチ、`restore_clip()` を持つ）が必要。 |
+| `--swiftvr-python` | `<repo>/.venv/bin/python` | *(+modi)* SwiftVR venv の Python（`uv sync` が作る。Linux では基底 Python に開発ヘッダが要る）。 |
+| `--swiftvr-model-dir` | `<repo>/checkpoints` | *(+modi)* SwiftVR チェックポイントのディレクトリ。 |
+| `--swiftvr-scale` | `4` | *(+modi)* 処理倍率。`4` = モデルネイティブの 1024px、`2` = 512px（高速・低 VRAM）。出力解像度は変わりません。 |
+| `--swiftvr-view-window` | `15` | *(+modi)* SwiftVR に渡す切り出し（view）の位置と倍率を前後 N フレームの移動平均で平滑化する（`0` で無効）。一次復元のクロップは検出枠に追従して毎フレーム数 px ずれ、SwiftVR はそのずれに反応してディテールを描き直すので、これが scale 2 の揺れの主因だった。一次復元と blend の mask は変わらない。詳細: [swiftvr.md](swiftvr.md#切り出し-view-の平滑化--swiftvr-view-window)。 |
+| `--swiftvr-accel` | オン | *(+modi)* FP8 DiT と torch.compile（`--no-swiftvr-accel` で無効）。RTX 40 系以降と動く Triton が必要で、使えない部品は起動時に外して警告する。詳細: [swiftvr.md](swiftvr.md#高速化--swiftvr-accel)。 |
+| `--swiftvr-distill-model` | `model_weights/swiftvr-distill.pt` | *(+modi)* `swiftvr-distill` のチェックポイント。パスを含まないファイル名は `model_weights` から探す。同梱せず、[okatti/swiftvr-distill](https://huggingface.co/okatti/swiftvr-distill)（AGPL-3.0）から取得する。 |
+| `--swiftvr-distill-view-window` | `15` | *(+modi)* `swiftvr-distill` の切り出し view の平滑化。`--swiftvr-view-window` と同じ（`0` で無効）。 |
+| `--swiftvr-distill-strength` | `0.75` | *(+modi)* モデルが双線形 2 倍に足す細部の比率（`0`〜`2`。`0` = 双線形拡大そのまま、`1` = モデルの出力）。低いほど細部と引き換えに揺れが減る。 |
+| `--swiftvr-distill-stabilize` | `0` | *(+modi、実験的)* 足した細部を、入力が近い範囲で前後 N フレーム（`0`〜`8`）と混ぜる。テスト素材では強さを下げたのと同じ引き換えにしかならなかった。 |
 
 ## 動画全体を拡大
 
@@ -134,6 +146,9 @@ jasna --input video.mp4 --scan-output video.scan.json
 | `--upscale-dlss5-preset` | `m` | `default`、`j`、`k`、`l`、`m`：DLSS の拡大モデル。 |
 | `--upscale-dlss5-style` | `default` | `default`、`natural`、`cinematic`。 |
 | `--upscale-dlss5-intensity` | `1.0` | DLSS 5 が光や質感を描き直す強さ、0〜2。 |
+| `--upscale swiftvr` / `relayvsr` | — | *(+modi)* SwiftVR または RelayVSR をフレーム全体に掛けます。`--swiftvr-repo` または `--relayvsr-repo` が必要です。`--secondary-restoration` と `--frame-generation` とは併用できません。worker のオプション（`--swiftvr-*`、`--relayvsr-*`）は二次復元と共通です。[worker_upscale.md](worker_upscale.md)。 |
+| `--upscale-swiftvr-tile` | `1.25` | *(+modi)* `--upscale swiftvr` の 1 タイルの出力画素数の上限（メガピクセル）。下げると VRAM が減り、遅くなります。 |
+| `--upscale-swiftvr-window` | `89` | *(+modi)* `--upscale swiftvr` が 1 回に復元するフレーム数（33 以上）。 |
 
 ## SD 1.5 画像復元
 
@@ -172,10 +187,13 @@ jasna --input video.mp4 --scan-output video.scan.json
 | `--sharpen` | `0` | エンコード前に映像をシャープにします。`0`（無効）〜`1`（最強）。ffmpeg の `cas` フィルターと同じ結果になるため、再エンコードは不要です。詳しくは[高度な処理](advanced_processing.md)。 |
 | `--deinterlace` | `off` | `fast` はインターレース動画の櫛状の線を読み込み時に取り除きます。`double` はさらに各フィールドを1フレームにします（動きが滑らか、フレーム数2倍、時間も約2倍）。`off` では残ります。変更されるのはインターレース動画だけです。インターレース動画は `--segments` で一部だけ復元することはできません。詳しくは[高度な処理](advanced_processing.md#インターレース動画)。 |
 | `--retarget-high-fps` | auto | 1 フレームおきに残して 60 → 30 FPS（および 59.94 → 29.97）に変換。`auto`：LTX のときだけ、`on`：すべてのモデル、`off`：元のレートのまま。他のレートは変わらず、音声もずれません。`--segments` では `auto` は元のレートのままで、`on` は使えません。`--stream` では使えません。 |
-| `--frame-generation` | `none` | `2x` で NVIDIA RTX Video Frame Generation によりフレームレートを 2 倍にし、動きを滑らかにします。RTX 40 シリーズ以降の GPU が必要です。音声と長さは変わりません。`--stream`、`--segments` とは併用できません。 |
+| `--frame-generation` | `none` | `2x` で NVIDIA RTX Video Frame Generation によりフレームレートを 2 倍にし、動きを滑らかにします。RTX 40 シリーズ以降の GPU が必要です。音声と長さは変わりません。`--stream`、`--segments` とは併用できません。 *(+modi)* `4x` も可。GPU の条件は `rtx` バックエンドのもので、`--frame-generation-backend rife` はどの GPU でも動きます。詳細: [frame_generation.md](frame_generation.md)。 |
 | `--fmp4` | オフ | 作成中の `.mp4` / `.mov` 出力をそのまま再生できます。中断してもファイルは再生可能なままです。`--stream`、`--segments` とは併用できません。詳しくは[高度な処理](advanced_processing.md)。 |
 | `--segments` | — | 1 本の動画のこの区間だけを復元します。秒または `mm:ss` で指定。例: `10-25,01:10-01:30.5`。`--stream`、`--retarget-high-fps on`、`--fmp4`、`--frame-generation`、`--deinterlace double`、`--upscale` とは併用できず、画像やフォルダーの入力にも使えません。`auto` は動画やフォルダーをスキャンし、モザイクが見つからなかった動画をスキップします。設定によっては動画全体を復元します。[区間の説明](segments.md)をご覧ください。 |
 | `--working-directory` | 出力ディレクトリ | 一時ファイルと保存済み進行状況の書き込み先。詳しくは[区間](segments.md)。 |
+| `--frame-generation-backend` | `rtx` | *(+modi)* `rtx`（`nvidia-vfx` 0.2.0.0 以降の NVIDIA RTX Video Frame Generation、RTX 40 シリーズ以降限定、重み不要、約 10 倍速）または `rife`（PyTorch 上の RIFE、対応 GPU 全般、`rife.pth` が必要）。 |
+| `--frame-generation-model-path` | `model_weights/rife.pth` | *(+modi)* RIFE 重みの任意パス（TorchScript `.pth` 推奨）。RIFE 専用。 |
+| `--frame-generation-rtx-mode` | `medium` | *(+modi)* RTX Video Frame Generation の品質モード。`low`/`medium`/`high`。`high` は `medium` の約 6 倍遅く、改善はわずか。 |
 
 ### コーデックの選び方
 

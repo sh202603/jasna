@@ -31,6 +31,8 @@ $env:TEMP = 'Z:\Temp'
 
 `--working-directory` 单独设置区间和 LTX 临时文件的文件夹。
 
+> *(+modi)* 本分支新增的选项（SwiftVR / SwiftVR distill 二级修复、`--rtx-strength` / `--rtx-highbitrate`、LTX 任务中的 `--secondary-restoration rtx-super-res` / `swiftvr-inline` / `swiftvr-distill` / `relayvsr`、`--frame-generation 4x` 及其后端等）只在英文版 [cli.md](../en/cli.md) 中有说明。
+
 ## 通用
 
 | 选项 | 默认值 | 说明 |
@@ -128,6 +130,9 @@ jasna --input video.mp4 --scan-output video.scan.json
 | `--upscale-dlss5-preset` | `m` | `default`、`j`、`k`、`l`、`m`：DLSS 放大模型。 |
 | `--upscale-dlss5-style` | `default` | `default`、`natural`、`cinematic`。 |
 | `--upscale-dlss5-intensity` | `1.0` | DLSS 5 重绘光照和材质的强度，0–2。 |
+| `--upscale swiftvr` / `relayvsr` | — | *(+modi)* 对整帧运行 SwiftVR 或 RelayVSR。需要 `--swiftvr-repo` 或 `--relayvsr-repo`。不能与 `--secondary-restoration` 或 `--frame-generation` 一起使用。见 [worker_upscale.md](../en/worker_upscale.md)（英文）。 |
+| `--upscale-swiftvr-tile` | `1.25` | *(+modi)* `--upscale swiftvr`：单个分块放大后的最大像素数（百万像素）。调低可减少显存占用，但更慢。 |
+| `--upscale-swiftvr-window` | `89` | *(+modi)* `--upscale swiftvr`：每次修复的帧数（至少 33）。 |
 
 ## SD 1.5 图片修复
 
