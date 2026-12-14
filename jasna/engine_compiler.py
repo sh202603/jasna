@@ -61,13 +61,15 @@ def _detection_engine_exists(
 ) -> bool:
     import os
 
-    if os.environ.get("JASNA_RFDETR_BACKEND", "").strip().lower() in ("onnxruntime", "torch"):
+    from jasna.mosaic.detection_registry import detection_engine_path, is_rfdetr_model
+
+    backend = os.environ.get("JASNA_RFDETR_BACKEND", "").strip().lower()
+    if backend in ("onnxruntime", "torch") and is_rfdetr_model(detection_model_name):
         # The detector runs through onnxruntime / eager torch instead of TensorRT
         # (platforms where TRT engine building is broken, NVIDIA/TensorRT#4904,
-        # and Windows ARM64 WoA).
+        # and Windows ARM64 WoA). +modi: the switch is for RF-DETR; a YOLO model still
+        # runs on its TensorRT engine, so that engine is still looked for.
         return True
-
-    from jasna.mosaic.detection_registry import detection_engine_path
 
     return detection_engine_path(
         detection_model_name, Path(detection_model_path), batch_size, fp16=fp16, gpu=gpu

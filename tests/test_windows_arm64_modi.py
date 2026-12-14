@@ -171,6 +171,13 @@ class TestDetectionBackends:
         )
         assert compiled == weights
 
+    def test_a_yolo_model_still_looks_for_its_engine(self, tmp_path, monkeypatch):
+        from jasna import engine_compiler
+
+        monkeypatch.setenv("JASNA_RFDETR_BACKEND", "onnxruntime")
+        weights = tmp_path / "lada_mosaic_detection_model_v4_fast.pt"
+        assert not engine_compiler._detection_engine_exists("lada-yolo-v4", str(weights), 4, True, "sm120")
+
     def test_without_the_variable_the_engine_is_looked_for(self, tmp_path, monkeypatch):
         from jasna import engine_compiler
         from jasna.mosaic import rfdetr
