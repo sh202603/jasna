@@ -99,6 +99,10 @@ def sampler_settings(metadata: dict[str, str]) -> tuple[torch.Tensor, float]:
     return torch.tensor(json.loads(metadata["sigmas"]), dtype=torch.float32), float(json.loads(metadata["stg_scale"]))
 
 
+def position_fps(metadata: dict[str, str]) -> float:
+    """The frame rate of the model's temporal positions (modi): a converted third-party fine-tune
+    names its own in ``position_fps``; upstream's files carry none and use ``T.POSITION_FPS``."""
+    return float(json.loads(metadata["position_fps"])) if "position_fps" in metadata else T.POSITION_FPS
 def _to_device(tensors: dict[str, torch.Tensor], device: torch.device) -> dict[str, torch.Tensor]:
     """``tensors`` on ``device``; the host copies left behind are zeroed, also when a copy fails."""
     result = {}
@@ -124,6 +128,7 @@ class TransformerSource:
         try:
             self.handle = self._file.enter_context(open_tensors(path))
             self.sigmas, self.stg_scale = sampler_settings(self.handle.metadata())
+            self.position_fps = position_fps(self.handle.metadata())
             self.specs = self.handle.tensor_specs()
             self.top = read_host_tensors(
                 self.handle, [name for name in self.specs if not name.startswith("blocks.")], self.specs
@@ -221,6 +226,7 @@ class LtxTransformer:
                 T.require_kernels(device)
                 handle, specs = source.handle, source.specs
                 self.sigmas, self.stg_scale = source.sigmas, source.stg_scale
+                self.position_fps = source.position_fps
                 top, source.top = source.top, {}
                 self.top = _to_device(top, device)
                 self.context = self.top.pop("prompt_context")
@@ -291,7 +297,9 @@ class LtxTransformer:
         key = (height, width)
         if key not in self._ropes:
             dim = self.top["patchify_proj.weight"].shape[0]
-            self._ropes[key] = T.build_rope(LATENT_FRAMES, height, width, dim=dim, heads=T.HEADS, device=self.device)
+            self._ropes[key] = T.build_rope(
+                LATENT_FRAMES, height, width, dim=dim, heads=T.HEADS, device=self.device, fps=self.position_fps
+            )
         table = self._ropes[key]
         tokens = frames * height * width
         return T.Rope(table.cos[:, :, :tokens], table.sin[:, :, :tokens])
