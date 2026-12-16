@@ -243,6 +243,7 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 `modi` で修正し、upstream には無いバグ。upstream が後から自前で直したものは[付録 A](#付録-a-upstream-に吸収されたまたは-drop-した変更)にあります。
 
 - **一次復元のバッファ保持レース**（`jasna/restorer/restoration_pipeline.py`）: TRT runner の永続出力バッファの view を保持したまま別スレッドで後から uint8 へコピーアウトしており、その前に次クリップの推論が同バッファを上書きすると、復元領域が別クリップのデータになっていました。`primary_raw = self.restorer.raw_process(...).clone()` で、バッファが再利用される前に一次 stream 上でコピーアウトします。Linux の「チャンク移動」（issue #2 / upstream #158）のもう一方の原因（デコーダ側）は upstream v0.6.2 の stream 同期が直しており、この復元側の箇所はそれとは独立です。
+- **Windows で LTX の読み込み中に RAM が約 12 GiB 跳ね上がる**（`jasna/ltx/model_files.py`、`plain_io_reader.py`、2026-12-17）: 平文の重みファイルを `safe_open` でメモリマップすると、Windows では、開いている間ファイルの大きさ（INT8 の transformer で約 12.5 GiB）のコミットが増え、読んだページも閉じるまで常駐メモリに残ります。Windows では、マップせずに各テンソルを read / seek でコピー先へ直接読むようにしました（[9](#9-windows-on-arm) の Windows on ARM 用の経路を Windows 全体に広げたもの）。途中で切れたファイルは、`safe_open` と同じく開いた時点で拒否します。Linux はメモリマップのままです。実測（RTX 5060 Ti、RAM 64 GB、`kiyo-ltx-v1.1`、480p 890 フレーム、キャッシュに載った状態で 4 回と 3 回）: RAM のピークの増加分は 15.9〜17.2 GiB から 5.0 GiB に、コミットのピークの増加分は 30〜31 GiB から 18 GiB に減り、transformer の読み込みは 3.6〜4.0 秒から 3.2〜3.3 秒、全体の時間は約 83 秒から約 82 秒でした。RAM に置けるブロックの数はコミットの残りから決めるので、RAM やページファイルが少ない PC で「LTX needs … more free RAM」のエラーも出にくくなります。読んだ内容は、INT8 と NVFP4 の transformer と VAE の全テンソルで、メモリマップで読んだ場合と一致しました。ファイルがキャッシュに載っていないとき（PC の再起動直後など）の読み込み時間は測っていません。
 - **外部 worker が jasna のライブラリディレクトリを継承していた**（`jasna/restorer/worker_env.py`、2026-10-16）: SwiftVR と RelayVSR の worker は自前の torch と cuDNN で動きますが、`LD_LIBRARY_PATH` を継承すると、新しい torch の worker が jasna 側の cuDNN サブライブラリを読んで最初の畳み込みで死ぬことがありました（`CUDNN_STATUS_SUBLIBRARY_LOADING_FAILED`）。`external_worker_env()` が全 worker の環境を作り、`PYTHONPATH` を落とし、`LD_LIBRARY_PATH` からこのインタプリタの配下にある項目を除きます。
 - **Linux/X11 で初回ウィザードが空表示になる**: 初回ウィザードは upstream の `grab_modal()` を 250 ms 遅らせて呼びます（`jasna/gui/wizard.py`）。ウィジェットの描画より先にモーダルグラブを掛けると、一部の X11 ウィンドウマネージャでリサイズ不可の `CTkToplevel` が空のまま残るためです。
 - **学習器が保存した BasicVSR++ チェックポイントの読み込み**（`jasna/models/basicvsrpp/inference.py`）: mmengine の学習器が保存したチェックポイント（元の Lada のリリース、自前の fine-tune）は学習ログのオブジェクトを含み、upstream の `weights_only=True` の読み込みでは拒否されます。このフォークは警告を出して `weights_only=False` で読み直します。信頼できるファイルにだけ使ってください。この読み直しは mmengine のクラスを復元するので、mmengine が要ります。upstream は v0.13.1 で mmengine を依存から外したので、必要な人だけが入れます（`uv pip install mmengine==0.10.7`。パッチは不要。ビルドガイド 5.4 節）。入っていなければ、入れ方を示すエラーで止まります。テンソルだけの通常の重みは mmengine なしで読めます。テンソルだけのファイルへの変換は [models.md の付録 A](models.md#付録-a-weights_onlytrue-で読めない復元モデルを変換する)。
@@ -261,7 +262,7 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 - **ビルドガイド**: [building_linux.md](building_linux.md) と [building_windows.md](building_windows.md)。`0.13.0+modi` で両ガイドを作り直しました。各手順を「実行するコマンド」と「合格の確認」の組にし、冒頭に手順の一覧と所要時間を置き、対話が要る箇所（管理者権限のインストーラ、ライセンスの同意、ダウンロードの認証）を印で区別しています。人が上から順に読んでも、AI エージェントに手順ごとに実行と確認をさせても進められる構成です。`0.13.1+modi` では、5.4 節（mmengine のパッチ）をオプションの手順（トレーナーの checkpoint を読む人だけが mmengine を入れる）に替え、9 節を「`0.13.0+modi` からの更新」に書き換えました（`0.12.4+modi` 以前からの更新は 9.6 節）。各ガイドはベースごとの検証を付録 B に記録しています。
 - **upstream に戻したもの**: `_preload_tensorrt_runtime()`（`jasna/upscale/nvvfx_effects.py`）は upstream の実装のままです。`0.12.4+modi` までは TensorRT-RTX フレーバー向けに `tensorrt_libs` が無い環境を許す差分がありました。
 - **lint**: upstream が v0.13.1 で入れた ruff の検査（`F` / `E9` / `B`）を、フォークのコードにも通しています（残るのは素の v0.13.1 と同じ 2 件）。
-- **Windows on ARM**: 利用者の PR の内容を取り込みました（[9](#9-windows-on-arm)）。x64 では、環境変数で選ばない限り動作は変わりません。
+- **Windows on ARM**: 利用者の PR の内容を取り込みました（[9](#9-windows-on-arm)）。x64 では、LTX のモデルファイルの読み方（[6](#6-このブランチで保持しているバグ修正)）を除き、環境変数で選ばない限り動作は変わりません。
 - **既知の未対応**: frozen バンドルは `v0.13.1` ベースで未検証です。VALI フォーク wheel は frozen バンドル内で未検証。`--device` で 2 枚目以降の GPU を選んだときの外部 worker（SwiftVR、RelayVSR）は未検証です（v0.13.0 は `--device` を `CUDA_VISIBLE_DEVICES` の絞り込みで実現するようになり、worker はその環境を継承します）。
 
 ---
@@ -288,7 +289,7 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 [PR #8](https://github.com/sh202603/jasna/pull/8)（wangshishuifeng1 氏。issue [#7](https://github.com/sh202603/jasna/issues/7)）の内容を、`0.13.1+modi` で取り込みました。NVIDIA の GB10 系 GPU（RTX Spark N1X）を載せた Windows on ARM（arm64）の PC で、ソースから動かすための変更です。
 
 - **このフォークでは実機で確認していません。** 検証機は x64 だけです。Windows on ARM での動作は、PR の作者の報告（RTX Spark N1X で 512 px の LTX の短い素材が完走）によります。壊れた場合は issue #7 で受けます。
-- **x64 の動作は変えていません。** 下の表の環境変数を設定しない限り、どの項目も働きません。`tests/test_windows_arm64_modi.py` が、各スイッチが既定で無効なことと、Windows on ARM の経路を Linux x64 で強制したときの動作を確かめます。
+- **x64 の動作は、LTX のモデルファイルの読み方を除いて変えていません。** 読み方は 2026-12-17 に Windows 全体で直接読み込みにしました（[6](#6-このブランチで保持しているバグ修正)）。ほかの項目は、下の表の環境変数を設定しない限り働きません。`tests/test_windows_arm64_modi.py` が、それらが既定で無効なことと、Windows on ARM の経路を Linux x64 で強制したときの動作を確かめます。
 - **upstream との関係**: upstream は v0.13.1 で Linux の ARM64（DGX Spark）に対応しました。Windows on ARM は upstream の対象外です（upstream の development.md は、検出が未対応、LTX が未検証としています）。
 
 | 項目 | 働く条件 | 内容 |
@@ -297,10 +298,10 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 | `JASNA_RFDETR_BACKEND=torch` | 環境変数（OS を問わない） | RF-DETR を素の torch のモデルで実行します（upstream が AMD 向けに持つ runner）。`.pt` の重みが要ります。このフォークでは未検証です |
 | `JASNA_LTX_KERNELS=torch` | 環境変数（OS を問わない） | LTX の VAE の融合 kernel（Triton）を使わず、素の torch の参照実装で実行します。Triton の launch 設定が収まらない GPU のための退避路です |
 | GB10 向けの Triton launch 設定 | 自動: Windows on ARM で、capability が 12.0 か 12.1、名前に Spark か GB10 を含む GPU | Q/K/V の block の行数を半分にして、この環境の共有メモリの上限（99 KB）に収めます。Linux の GB10（DGX Spark）は upstream の設定のままです |
-| safetensors の素のファイル読み込み | 自動: Windows on ARM | LTX のモデルファイル（`jasna/ltx/model_files.py`、`plain_io_reader.py`）と変換スクリプトの入力（`scripts/ltx_lora_training/safetensors_io.py`）を、メモリマップではなく read / seek で読みます。この環境では大きなファイルのマップで落ちるためです |
+| safetensors の素のファイル読み込み | 自動: LTX のモデルファイルは Windows 全体（x64 も）、変換スクリプトの入力は Windows on ARM | LTX のモデルファイル（`jasna/ltx/model_files.py`、`plain_io_reader.py`）と変換スクリプトの入力（`scripts/ltx_lora_training/safetensors_io.py`）を、メモリマップではなく read / seek で読みます。Windows on ARM では大きなファイルのマップで落ち、x64 では読み込み中に RAM とコミットがファイルの大きさだけ増えるためです（[6](#6-このブランチで保持しているバグ修正)） |
 
 - **取り込まなかったもの**: CPU エンコーダへの切り替え（環境変数 `JASNA_CPU_ENCODER`）。upstream の `--video-encoder cpu` が同じ役割です。ffprobe の版の判定を 8 以上に緩める変更も入れていません（upstream と同じく major 8 が要ります）。
-- **PR から変えた点**: ONNX Runtime の runner は、モデルの入力の型と動的な軸を読むように直しました（PR のままでは fp16 のモデルにも fp32 を渡していました）。`JASNA_RFDETR_BACKEND` が TensorRT のエンジンの確認を飛ばすのは RF-DETR のモデルだけにしました（PR のままでは YOLO のモデルでも飛ばし、エンジンが無いまま実行に進んでいました）。GB10 の launch 設定と素のファイル読み込みは、PR では全 OS で働いていましたが、Windows on ARM に限りました。AMD の GPU が NVIDIA の表を引くこと、Linux の GB10 が upstream の計測した設定から外れること、x64 がメモリマップを使わなくなることを避けるためです。
+- **PR から変えた点**: ONNX Runtime の runner は、モデルの入力の型と動的な軸を読むように直しました（PR のままでは fp16 のモデルにも fp32 を渡していました）。`JASNA_RFDETR_BACKEND` が TensorRT のエンジンの確認を飛ばすのは RF-DETR のモデルだけにしました（PR のままでは YOLO のモデルでも飛ばし、エンジンが無いまま実行に進んでいました）。GB10 の launch 設定と素のファイル読み込みは、PR では全 OS で働いていましたが、Windows on ARM に限りました。AMD の GPU が NVIDIA の表を引くこと、Linux の GB10 が upstream の計測した設定から外れること、x64 がメモリマップを使わなくなることを避けるためです。このうちモデルファイルの読み込みは、RAM の増加を計測したうえで、2026-12-17 に Windows 全体に広げました。
 - **コード**: `jasna/mosaic/onnxruntime_runner.py`、`jasna/mosaic/rfdetr.py` と `jasna/engine_compiler.py`（バックエンドの切り替え）、`jasna/accelerator.py`（`JASNA_LTX_KERNELS`）、`jasna/models/ltx_vae/diffusion_triton.py`（`nvidia_launch`）、`jasna/ltx/plain_io_reader.py`、`jasna/ltx/model_files.py`。
 - **確認した範囲**（Linux x64、RTX 5080、2026-12-14）: `JASNA_RFDETR_BACKEND=onnxruntime` で、同梱のテストクリップ 300 フレームが完走しました。検出が CPU で動くので 89〜105 秒かかります（TensorRT の検出では 6〜16 秒）。出力は TensorRT の検出の出力と輝度の PSNR で平均 45.5 dB（最小 34.0 dB）の差で、検出の数値の差がマスクの差になったものです。`JASNA_LTX_KERNELS=torch` では、kukkiri の重みで 45 フレームの素材が完走しました。Windows on ARM でだけ働く 2 項目は、テストで経路を強制して確かめただけです。`JASNA_RFDETR_BACKEND=torch` と、Windows on ARM の実機での動作は確認していません。
 
@@ -533,7 +534,8 @@ git checkout modi-v0124-final
 - **`alpha1` の名前のままの kukkiri のフォルダー**: エラーの案内が、改名か `--restoration-model-name ltx-v1` になりました（[3.6](#36-kukkiri-の-ltx-重みltx_kukkirimd)）。
 - **kukkiri の `kiyo-ltx-v1.1`**: 変換スクリプトに `--kiyo v1.1`（共有の transformer と v1.1 の LoRA から変換する）と `--lora-strength`（LoRA を足す強さ）を足しました。`--kiyo` を付けなければ、これまでどおり v1 を変換します。v1 を変換したファイルの設定タグ（`weights_source`）は変わりません（[3.6](#36-kukkiri-の-ltx-重みltx_kukkirimd)）。
 - **トレーナーが保存した BasicVSR++ の checkpoint**: mmengine が入っていないと、入れ方を示すエラーで止まります。
-- **Windows on ARM**: 利用者の PR の内容を取り込みました（[9](#9-windows-on-arm)）。x64 の動作は変わりません。
+- **Windows on ARM**: 利用者の PR の内容を取り込みました（[9](#9-windows-on-arm)）。x64 で変わるのは、次の項目の LTX の読み込みだけです。
+- **Windows での LTX の読み込み**（2026-12-17）: モデルファイルをメモリマップせずに読むので、読み込み中の RAM の山（約 12 GiB）が無くなります。読む内容は同じです（[6](#6-このブランチで保持しているバグ修正)）。
 - **`scripts/check_setup.py`**: mmengine のパッチの検査をやめ、mmengine の有無を情報として表示します。既定の復元モデルがトレーナーの保存した形式で、かつ mmengine が無い場合だけ FAIL にします。
 - **TensorRT エンジン**: 名前は変わらないので、再コンパイルは起きません。
 - **venv**: 入れ替わるのは jasna 自身と、dev extra に加わった ruff だけです。VALI フォーク wheel の再ビルドは要りません。

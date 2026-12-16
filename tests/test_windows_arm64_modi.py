@@ -1,10 +1,11 @@
 """+modi: the Windows on ARM (GB10 / RTX Spark) source-build path of PR #8, kept from breaking.
 
-None of this runs on other systems unless asked for: the plain file reader and the GB10 launch
-config are chosen by the platform, the detection backends and the torch kernels by an environment
-variable. The tests force each switch on here (Linux x64) and check that it is off by default.
+The GB10 launch config is chosen by the platform, the detection backends and the torch kernels by
+an environment variable; the tests force each switch on here (x64) and check that it is off by
+default. The plain file reader of the model files runs on every Windows since 2026-12-17 (a mapped
+transformer file took its size in RAM and commit while it loaded) and is off on other systems.
 
-modi 独自。上流のファイルには追記しない。GPU 不要。
+modi 独自。上流のファイルには追記しない。GPU が要るのは 1 件だけ（無ければ skip）。
 """
 
 from __future__ import annotations
@@ -55,12 +56,28 @@ def _read(path: Path) -> dict[str, object]:
         }
 
 
-@pytest.mark.skipif(WINDOWS_ARM64, reason="the plain reader is the default there")
-def test_the_plain_file_reader_is_off_on_other_systems():
-    assert model_files._PlaintextHandle._PURE_IO is False
+def test_the_plain_file_reader_is_the_default_on_windows_only():
+    assert model_files._PlaintextHandle._PURE_IO is (sys.platform == "win32")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the mapped reader is the default elsewhere")
+def test_model_files_are_not_mapped_on_windows(checkpoint, monkeypatch):
+    import safetensors
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the model file was mapped")
+
+    monkeypatch.setattr(safetensors, "safe_open", refuse)
+    with model_files.open_tensors(checkpoint) as handle:
+        destination = torch.empty(3, 5)
+        handle.get_tensor_into("b.weight", destination)
+    torch.manual_seed(0)
+    assert torch.equal(destination, torch.randn(3, 5))
+
+
+@pytest.mark.skipif(WINDOWS_ARM64, reason="the mapped reader can crash there")
 def test_the_plain_file_reader_reads_what_the_mapped_reader_reads(checkpoint, monkeypatch):
+    monkeypatch.setattr(model_files._PlaintextHandle, "_PURE_IO", False)
     mapped = _read(checkpoint)
     monkeypatch.setattr(model_files._PlaintextHandle, "_PURE_IO", True)
     plain = _read(checkpoint)
@@ -79,6 +96,36 @@ def test_the_plain_file_reader_refuses_a_destination_of_another_size(checkpoint,
     with model_files._PlaintextHandle(checkpoint) as handle:
         with pytest.raises(ValueError, match="does not match"):
             handle.get_tensor_into("b.weight", torch.empty(3, 4))
+
+
+def test_the_plain_file_reader_fills_a_destination_with_gaps(checkpoint, monkeypatch):
+    monkeypatch.setattr(model_files._PlaintextHandle, "_PURE_IO", True)
+    with model_files._PlaintextHandle(checkpoint) as handle:
+        destination = torch.zeros(3, 10)[:, ::2]
+        handle.get_tensor_into("b.weight", destination)
+        assert torch.equal(destination, handle.get_tensor("b.weight"))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_the_plain_file_reader_fills_a_gpu_destination(checkpoint, monkeypatch):
+    monkeypatch.setattr(model_files._PlaintextHandle, "_PURE_IO", True)
+    with model_files._PlaintextHandle(checkpoint) as handle:
+        destination = torch.zeros(3, 5, device="cuda")
+        handle.get_tensor_into("b.weight", destination)
+        assert torch.equal(destination.cpu(), handle.get_tensor("b.weight"))
+
+
+def test_the_plain_file_reader_refuses_a_file_cut_short(checkpoint, monkeypatch):
+    monkeypatch.setattr(model_files._PlaintextHandle, "_PURE_IO", True)
+    whole = checkpoint.read_bytes()
+    with model_files._PlaintextHandle(checkpoint) as handle:
+        last = handle.offset_keys()[-1]
+        dtype, shape = handle.tensor_specs()[last]
+        checkpoint.write_bytes(whole[:-1])  # cut after it was opened
+        with pytest.raises(OSError, match="read .* of the .* bytes"):
+            handle.get_tensor_into(last, torch.empty(shape, dtype=dtype))
+    with pytest.raises(ValueError, match="is incomplete"):
+        model_files._PlaintextHandle(checkpoint)
 
 
 def _safetensors_io():

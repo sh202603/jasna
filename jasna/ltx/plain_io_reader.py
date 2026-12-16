@@ -1,11 +1,13 @@
 """Pure read()/seek() safetensors reader — no mmap.
 
 The Rust mmap path in every published ``safetensors`` wheel memory-maps the whole file. On
-Windows on ARM64 (Windows 11 on the NVIDIA RTX Spark / GB10) that commits the full file size
-against the system's page-file limit: a 12+ GiB LTX checkpoint then fails with
-``os error 1455`` (page file too small) at ``safe_open``, or SIGSEGVs later on a page fault —
-also in non-main threads, where the fault cannot be reported. Plain ``seek``/``read`` of the
-header and each tensor commits only one tensor at a time and works regardless of file size.
+Windows that commits the full file size against the system's page-file limit while the file is
+open, and the pages read stay in the working set until it is closed: loading a 12+ GiB LTX
+checkpoint showed as a RAM peak of about its size (measured on x64). When the commit limit is
+short it fails with ``os error 1455`` (page file too small) at ``safe_open``; on ARM64
+(Windows 11 on the NVIDIA RTX Spark / GB10) it also SIGSEGVs later on a page fault — also in
+non-main threads, where the fault cannot be reported. Plain ``seek``/``read`` of the header and
+each tensor commits only one tensor at a time and works regardless of file size.
 
 The reader mirrors the slice of the ``safe_open`` API that :class:`jasna.ltx.model_files
 <._PlaintextHandle>` uses: ``keys()``, ``offset_keys()``, ``metadata()``, ``get_tensor()``,
@@ -49,6 +51,12 @@ class PlainIoSource:
         self._data_start = 8 + header_len
         self._metadata = header.pop("__metadata__", None)
         self._tensors = header
+        # safe_open refuses a file cut short when it opens it; without this the job would only
+        # fail once it reads the missing tensors.
+        expected = self._data_start + max((info["data_offsets"][1] for info in header.values()), default=0)
+        actual = self.path.stat().st_size
+        if actual < expected:
+            raise ValueError(f"{self.path} is incomplete: {actual} of {expected} bytes")
 
     def keys(self) -> list[str]:
         return list(self._tensors)

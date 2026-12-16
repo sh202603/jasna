@@ -11,7 +11,6 @@ import functools
 import hashlib
 import json
 import math
-import platform
 import stat
 import sys
 from dataclasses import dataclass
@@ -162,18 +161,21 @@ def _fill_tensor_groups(reader, group_names, groups) -> None:
 
 
 class _PlaintextHandle:
-    # On Windows ARM64, torch's UntypedStorage slicing (which safetensors uses to
-    # wrap a loaded tensor) raises an access violation on multi-GB tensors, so read
-    # tensor bytes straight into the destination instead of going through storage.
-    _PURE_IO = sys.platform == "win32" and platform.machine().lower() in ("arm64", "aarch64")
+    # +modi: on Windows, read tensor bytes straight into the destination instead of mapping the
+    # file. A mapping there commits the whole file (12.5 GiB for the INT8 transformer) for as long
+    # as it is open, and every page read stays in the working set until it is closed, so loading
+    # the transformer took about 12 GiB of RAM more than the blocks need. On Windows ARM64 the
+    # mapped path also crashes: torch's UntypedStorage slicing (which safetensors uses to wrap a
+    # loaded tensor) raises an access violation on multi-GB tensors.
+    _PURE_IO = sys.platform == "win32"
 
     def __init__(self, path: Path) -> None:
         self._path = path
         if self._PURE_IO:
             # Never build the mmap-backed safe_open: committing the mapping of a 12+ GiB file
-            # against the page-file limit is what kills the process here (os error 1455 at
-            # __enter__, or SIGSEGV on a later page fault — non-deterministic in the commit
-            # headroom). The header read below plus read/seek of each tensor needs no mapping.
+            # against the page-file limit can kill the process (os error 1455 at __enter__, or on
+            # ARM64 SIGSEGV on a later page fault — non-deterministic in the commit headroom).
+            # The header read below plus read/seek of each tensor needs no mapping.
             from jasna.ltx.plain_io_reader import PlainIoSource
 
             self._source = PlainIoSource(path)
@@ -237,13 +239,15 @@ class _PlaintextHandle:
         nbytes = end - begin
         if destination.numel() * destination.element_size() != nbytes:
             raise ValueError(f"destination size does not match tensor {name!r}")
-        if not destination.is_contiguous():
+        if destination.device.type != "cpu" or not destination.is_contiguous():
             destination.copy_(self.get_tensor(name))
             return
         buffer = (ctypes.c_ubyte * nbytes).from_address(destination.data_ptr())
         with open(self._path, "rb") as handle:
             handle.seek(begin)
-            handle.readinto(memoryview(buffer))
+            read = handle.readinto(memoryview(buffer))
+        if read != nbytes:
+            raise OSError(f"{self._path}: read {read} of the {nbytes} bytes of tensor {name!r}")
 
     def read_tensors_into(self, group_names, groups) -> None:
         _fill_tensor_groups(self, group_names, groups)
