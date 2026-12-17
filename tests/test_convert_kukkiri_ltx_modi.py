@@ -271,8 +271,10 @@ def test_base_and_lora_conversion_to_both_layouts(tmp_path: Path) -> None:
     assert float((decoded - fused).norm() / fused.norm()) < 0.12
 
 
-def _write_shared_int8_and_lora(tmp_path: Path, metadata: dict[str, str] | None = None) -> tuple[Path, Path, dict]:
-    """kiyo-ltx-v1.1's pair: the shared plain int8 transformer and a restore LoRA."""
+def _write_shared_int8_and_lora(
+    tmp_path: Path, metadata: dict[str, str] | None = None, kiyo: str = "v1.1"
+) -> tuple[Path, Path, dict]:
+    """The pair of kiyo-ltx-v1.1 and later: the shared plain int8 transformer and a restore LoRA."""
     torch.manual_seed(0)
     block = convert.SOURCE_PREFIX + "transformer_blocks.0."
     shared = {
@@ -286,7 +288,7 @@ def _write_shared_int8_and_lora(tmp_path: Path, metadata: dict[str, str] | None 
         "diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight": (torch.randn(2, 256) * 0.05).to(torch.bfloat16),
         "diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight": (torch.randn(4, 2) * 0.05).to(torch.bfloat16),
     }
-    shared_path, lora_path = tmp_path / convert.SHARED_TRANSFORMER, tmp_path / convert.KIYO_VERSIONS["v1.1"]["lora"]
+    shared_path, lora_path = tmp_path / convert.SHARED_TRANSFORMER, tmp_path / convert.KIYO_VERSIONS[kiyo]["lora"]
     save_file(shared, str(shared_path))
     save_file(lora, str(lora_path), metadata=metadata)
     save_file({"video_encoding": torch.randn(1, 3, 8)}, str(tmp_path / convert.SOURCE_FILES["prompt"]))
@@ -342,15 +344,17 @@ def test_a_lora_that_does_not_fit_the_transformer_stops_the_conversion(tmp_path:
         )
 
 
-def test_the_v11_conversion_runs_from_the_command_line(tmp_path: Path, monkeypatch, capsys) -> None:
-    shared_path, lora_path, tensors = _write_shared_int8_and_lora(tmp_path)
+@pytest.mark.parametrize("kiyo", ["v1.1", "v1.2"])
+def test_a_lora_only_version_converts_from_the_command_line(tmp_path: Path, monkeypatch, capsys, kiyo: str) -> None:
+    shared_path, lora_path, tensors = _write_shared_int8_and_lora(tmp_path, kiyo=kiyo)
+    assert lora_path.name == f"kiyo-ltx-{kiyo}-lora.safetensors"
     save_file({"decoder.weight": torch.zeros(1)}, str(tmp_path / convert.SOURCE_FILES["vae"]))
     output = tmp_path / "out"
-    monkeypatch.setattr(sys, "argv", ["convert_kukkiri_ltx.py", "--kiyo", "v1.1", "--device", "cpu", str(tmp_path), str(output)])
+    monkeypatch.setattr(sys, "argv", ["convert_kukkiri_ltx.py", "--kiyo", kiyo, "--device", "cpu", str(tmp_path), str(output)])
 
     convert.main()
 
-    assert "kiyo-ltx-v1.1, plain int8 + LoRA -> ConvRot int8" in capsys.readouterr().out
+    assert f"kiyo-ltx-{kiyo}, plain int8 + LoRA -> ConvRot int8" in capsys.readouterr().out
     transformer_name, vae_name, decoder_name = convert.bundle_names(
         convert.MODEL_SLOT, fast=False, encoder="full", decoder="full"
     )
@@ -367,14 +371,15 @@ def test_the_v11_conversion_runs_from_the_command_line(tmp_path: Path, monkeypat
     assert float((decoded - fused).norm() / fused.norm()) < 0.02
 
 
-def test_v11_names_its_own_missing_files(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["convert_kukkiri_ltx.py", "--kiyo", "v1.1", str(tmp_path), str(tmp_path / "out")])
+@pytest.mark.parametrize("kiyo", ["v1.1", "v1.2"])
+def test_a_lora_only_version_names_its_own_missing_files(tmp_path: Path, monkeypatch, kiyo: str) -> None:
+    monkeypatch.setattr(sys, "argv", ["convert_kukkiri_ltx.py", "--kiyo", kiyo, str(tmp_path), str(tmp_path / "out")])
 
     with pytest.raises(SystemExit) as stopped:
         convert.main()
 
     message = str(stopped.value)
-    assert convert.SHARED_TRANSFORMER in message and "kiyo-ltx-v1.1-lora.safetensors" in message
+    assert convert.SHARED_TRANSFORMER in message and f"kiyo-ltx-{kiyo}-lora.safetensors" in message
     assert "kiyo-ltx-v1-transformer.safetensors" not in message
 
 

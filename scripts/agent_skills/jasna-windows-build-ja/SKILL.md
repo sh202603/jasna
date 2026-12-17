@@ -294,8 +294,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <skill>\scripts\build_vali.p
 - mmengine を消さない。ガイドには消し方があるが、消すかどうかはユーザーが
   決める。既定の復元モデルが 287 MB の full 版なら、消すと既定の実行が
   止まる。
-- kukkiri の変換済みフォルダーを変換し直さない。`kiyo-ltx-v1.1` の取得
-  （14.7 GB）と変換は、頼まれたときだけ行う。
+- kukkiri の変換済みフォルダーを変換し直さない。`kiyo-ltx-v1.2` の取得
+  （1.3〜14.7 GB）と変換は、頼まれたときだけ行う。
 - `.jasna-resume` のフォルダーを自分の判断で消さない。
 - ユーザーのスクリプトやプリセットを書き換えない。
 

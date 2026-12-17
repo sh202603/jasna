@@ -290,8 +290,8 @@ part only lists what an agent has to watch. The update section of
 - remove mmengine. The guide shows how, but the user decides. If the default
   restoration model is the 287 MB full file, removing it stops every default
   run;
-- convert a converted kukkiri folder again. Download (14.7 GB) and convert
-  `kiyo-ltx-v1.1` only when asked;
+- convert a converted kukkiri folder again. Download (1.3 to 14.7 GB) and convert
+  `kiyo-ltx-v1.2` only when asked;
 - delete a `.jasna-resume` folder on your own;
 - edit the user's scripts or presets.
 

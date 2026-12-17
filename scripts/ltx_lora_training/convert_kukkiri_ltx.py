@@ -9,6 +9,7 @@ to convert:
          LTX-2.5 distilled transformer it publishes once for all later versions
          (``shared/ltx-2.5-22b-distilled``); this script fuses it the same way, ``W + B @ A``.
          The VAE and the prompt embedding are those of ``ltx-v1``.
+  v1.2   folder ``ltx-v1.2``: another restore LoRA, published and fused like v1.1's
 
 The tensors are those of jasna's LTX model files, in another INT8 layout: plain per-row int8
 (``<name>.weight`` + ``<name>.weight_scale``). The script quantizes them into a layout jasna runs:
@@ -22,7 +23,7 @@ The tensors are those of jasna's LTX model files, in another INT8 layout: plain 
 
 The weights come from one of two sources:
 
-  default        kukkiri's published INT8 transformer, dequantized (v1.1: the shared INT8
+  default        kukkiri's published INT8 transformer, dequantized (v1.1 and v1.2: the shared INT8
                  transformer, dequantized, with the LoRA fused in). The result carries the
                  rounding of both quantizations.
   --base FILE    what that transformer was made from: LTX-2.5's
@@ -38,7 +39,7 @@ from ``kiyo-ltx-v1-lora.safetensors``.
 
 Written into the output folder, under the file names of jasna's 2-step model
 (``--restoration-model-name ltx``; the two precisions have different transformer names, so both
-can sit in one folder, but v1 and v1.1 need a folder each):
+can sit in one folder, but each kiyo version needs its own folder):
 
   transformer   the quantized transformer, with kukkiri's prompt embedding as ``prompt_context``
                 and its sampler settings (sigmas, no STG, positions at 30 fps) as metadata
@@ -51,7 +52,7 @@ sources; they are not part of jasna and must not be redistributed with it.
 Run with jasna's venv from the jasna checkout (the guide is docs/en/ltx_kukkiri.md):
 
   .venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py <folder with kiyo-ltx-v1-*.safetensors> <output folder>
-  .venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 <folder with the v1.1 files> <output folder>
+  .venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 <folder with the v1.2 files> <output folder>
 """
 from __future__ import annotations
 
@@ -88,6 +89,7 @@ KIYO_VERSIONS = {
     # transformer: kukkiri's INT8 file; fused: whether the restore LoRA is already in it
     "v1": {"transformer": SOURCE_FILES["transformer"], "lora": LORA_FILE, "fused": True},
     "v1.1": {"transformer": SHARED_TRANSFORMER, "lora": "kiyo-ltx-v1.1-lora.safetensors", "fused": False},
+    "v1.2": {"transformer": SHARED_TRANSFORMER, "lora": "kiyo-ltx-v1.2-lora.safetensors", "fused": False},
 }
 MODEL_SLOT = "distilled2"  # --restoration-model-name ltx
 SIGMAS = [1.0, 0.725, 0.0]  # kukkiri/ltx.py: 2 Euler steps, no CFG, no STG
@@ -163,7 +165,7 @@ def requantization_error(
 
 class Lora:
     """kukkiri's restore LoRA: ``delta`` is the update of one linear, ``scale * B @ A`` in fp32.
-    kiyo-ltx-v1's file states alpha, rank and strength (128 / 128 / 1.0); kiyo-ltx-v1.1's has no
+    kiyo-ltx-v1's file states alpha, rank and strength (128 / 128 / 1.0); kiyo-ltx-v1.1's and v1.2's have no
     metadata, and kukkiri adds its ``B @ A`` as it is, so the scale is 1 without them.
     ``strength`` multiplies it (kukkiri's ``--ltx-strength``)."""
 
@@ -195,7 +197,7 @@ class Lora:
 
 class Int8Source:
     """A transformer kukkiri publishes: plain per-row int8 linears, the rest bf16 / fp32. With
-    ``lora`` (kiyo-ltx-v1.1: the shared LTX-2.5 transformer and the restore LoRA) the update is
+    ``lora`` (kiyo-ltx-v1.1 and v1.2: the shared LTX-2.5 transformer and the restore LoRA) the update is
     added to the dequantized weight, which is how kukkiri fuses the pair at load. ``strength`` is
     how much of the LoRA to add: for kiyo-ltx-v1, whose transformer already holds it once, the
     difference to the wanted strength."""
@@ -256,7 +258,7 @@ def convert_transformer(
 ) -> float:
     """Writes ``target``; returns the worst relative output error quantizing a layer adds (for the
     published INT8 source, its second quantization). ``reference`` is kukkiri's INT8 transformer
-    (v1.1: with the LoRA fused in) beside a bf16 + LoRA source: the fused weights are compared
+    (v1.1 and v1.2: with the LoRA fused in) beside a bf16 + LoRA source: the fused weights are compared
     with it."""
     if isinstance(source, Path):
         source = Int8Source(source)
@@ -344,13 +346,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", type=Path,
                         help="folder with kukkiri's files: kiyo-ltx-v1-*.safetensors, and for --kiyo v1.1 "
-                             f"also {SHARED_TRANSFORMER} and {KIYO_VERSIONS['v1.1']['lora']}")
+                             f"and v1.2 also {SHARED_TRANSFORMER} and the version's LoRA, e.g. "
+                             f"{KIYO_VERSIONS['v1.2']['lora']}")
     parser.add_argument("output", type=Path, help="model folder to write, for --restoration-model-path")
     parser.add_argument("--quant", choices=tuple(QUANT_LABELS), default="int8",
                         help="int8: ConvRot W8A8 (default); nvfp4: NVFP4 W4A4, the file --ltx-fast reads")
     parser.add_argument("--kiyo", choices=tuple(KIYO_VERSIONS), default="v1",
                         help="kukkiri's model to convert: v1 (default; its transformer has the restore LoRA "
-                             "fused in) or v1.1 (the LoRA alone, fused here into the shared LTX-2.5 transformer)")
+                             "fused in), v1.1 or v1.2 (the LoRA alone, fused here into the shared LTX-2.5 transformer)")
     parser.add_argument("--base", type=Path, default=None,
                         help="LTX-2.5's ltx-2.5-22b-distilled-transformer-bf16.safetensors: quantize it with "
                              "kukkiri's LoRA (the model's kiyo-ltx-*-lora.safetensors in the source folder) "

@@ -1,7 +1,7 @@
 # Using kukkiri's LTX weights (`+modi`)
 
-[kukkiri](https://github.com/treehog2/kukkiri) publishes `kiyo-ltx-v1` and `kiyo-ltx-v1.1`,
-LTX-2.5 weights fine-tuned to restore mosaics, as plaintext safetensors. This fork cannot read
+[kukkiri](https://github.com/treehog2/kukkiri) publishes `kiyo-ltx-v1`, `kiyo-ltx-v1.1` and
+`kiyo-ltx-v1.2`, LTX-2.5 weights fine-tuned to restore mosaics, as plaintext safetensors. This fork cannot read
 the official release's LTX weights (they are encrypted), but jasna's LTX inference path is public
 code, so these weights run under `--restoration-model-name ltx` once they are converted to
 jasna's file layout. This page is the walkthrough.
@@ -10,43 +10,44 @@ The weights are not part of jasna. They are a derivative of LTX-2.x under the LT
 License; get them from their publisher ([License and distribution](#license-and-distribution)).
 
 Everything here was run on Linux x86-64 (RTX 5080, 16 GB) and Windows (RTX 5060 Ti, 16 GB).
-`kiyo-ltx-v1.1` was run on Linux only ([Status](#status)).
+`kiyo-ltx-v1.2` was run on Linux only ([Status](#status)).
 
-## The two models
+## The three models
 
-| | `kiyo-ltx-v1.1` | `kiyo-ltx-v1` |
+| | `kiyo-ltx-v1.2`, `kiyo-ltx-v1.1` | `kiyo-ltx-v1` |
 | --- | --- | --- |
-| Published as | The restore LoRA alone (`ltx-v1.1/`). kukkiri fuses it at load into an unchanged LTX-2.5 distilled INT8 transformer (`shared/ltx-2.5-22b-distilled/`) | An INT8 transformer with the restore LoRA fused in (`ltx-v1/`) |
+| Published as | The restore LoRA alone (`ltx-v1.2/`, `ltx-v1.1/`). kukkiri fuses it at load into an unchanged LTX-2.5 distilled INT8 transformer (`shared/ltx-2.5-22b-distilled/`) | An INT8 transformer with the restore LoRA fused in (`ltx-v1/`) |
 | VAE and prompt embedding | The files of `ltx-v1/` | `ltx-v1/` |
-| Conversion option | `--kiyo v1.1` | None (the default) |
+| Conversion option | `--kiyo v1.2`, `--kiyo v1.1` | None (the default) |
 
-`kiyo-ltx-v1.1` came out on 2026-12-14 with kukkiri v0.17.0.
-kukkiri's release notes say it invents fewer artifacts (hands, for example) on ambiguous mosaics than v1, and kukkiri recommends v1.1.
-On the two clips this fork compared by eye (480p and 1080p, 30 seconds each), the outputs showed no large difference from v1 ([Status](#status)).
+`kiyo-ltx-v1.1` came out on 2026-12-14 with kukkiri v0.17.0, `kiyo-ltx-v1.2` on 2026-12-17 with v0.19.0.
+kukkiri says that v1.1 invents fewer artifacts (hands, for example) on ambiguous mosaics than v1, and that v1.2 restores more stably and invents hands and fingers much less often. The one it recommends is v1.2.
+On the two clips this fork compared by eye (480p and 1080p, 30 seconds each), the v1.1 outputs showed no large difference from v1 ([Status](#status)).
 The shared transformer is the base that kukkiri's versions from v1.1 on have in common.
-The sampler settings (2 steps), the VAE and the prompt are the same for both models, and so were speed and VRAM in jasna ([Status](#status)).
+The sampler settings (2 steps), the VAE and the prompt are the same for all three models, and so were speed and VRAM in jasna ([Status](#status)).
 
-The conversion commands below are those for v1.1.
-To convert `kiyo-ltx-v1`, leave `--kiyo v1.1` out of the command.
+The download and conversion commands below are those for v1.2.
+For `kiyo-ltx-v1.1`, read `v1.1` for `v1.2` in them (the folder and file name of the LoRA, and the value of `--kiyo`).
+To convert `kiyo-ltx-v1`, leave `--kiyo v1.2` out of the command.
 
 ## Requirements
 
 | | |
 | --- | --- |
 | GPU | An NVIDIA GPU that runs jasna's INT8 LTX path. Checked with 16 GB. Fast mode (section 4) needs an RTX 50 series GPU. |
-| Disk | The download is 16.1 GB for v1.1 and 14.8 GB for v1 (29.5 GB for both). The converted transformer is 13.4 GB per model. The VAE is a hard link and costs nothing. The fast-mode file is another 7.7 GB; converting from the bf16 base (section 5) downloads another 43.3 GB. |
+| Disk | The download is 16.1 GB each for v1.2 and v1.1, and 14.8 GB for v1. v1.2 and v1.1 share every file but the LoRA (1.3 GB), so with one of them in place the other is 1.3 GB more (30.8 GB for all three). The converted transformer is 13.4 GB per model. The VAE is a hard link and costs nothing. The fast-mode file is another 7.7 GB; converting from the bf16 base (section 5) downloads another 43.3 GB. |
 | jasna | A development install of this fork ([Linux](building_linux.md), [Windows](building_windows.md)). A built distribution (frozen build) cannot use these weights ([Known limits](#known-limits)). |
 
 ## 1. Download the weights
 
 They are at <https://huggingface.co/treehog/kukkiri>, with no sign-in.
-v1.1 takes four files from three folders there, into one folder here.
+v1.2 takes four files from three folders there, into one folder here.
 
 ```bash
 mkdir -p ~/kukkiri-ltx && cd ~/kukkiri-ltx
 B=https://huggingface.co/treehog/kukkiri/resolve/main
 curl -L -O $B/shared/ltx-2.5-22b-distilled/ltx-2.5-22b-distilled-transformer-int8.safetensors
-curl -L -O $B/ltx-v1.1/kiyo-ltx-v1.1-lora.safetensors
+curl -L -O $B/ltx-v1.2/kiyo-ltx-v1.2-lora.safetensors
 curl -L -O $B/ltx-v1/kiyo-ltx-v1-vae.safetensors
 curl -L -O $B/ltx-v1/kiyo-ltx-v1-prompt.safetensors
 sha256sum *.safetensors
@@ -59,7 +60,7 @@ On Windows (PowerShell), as below. The Windows examples from here on keep the we
 New-Item -ItemType Directory -Force D:\kukkiri-ltx; cd D:\kukkiri-ltx
 $B = "https://huggingface.co/treehog/kukkiri/resolve/main"
 curl.exe -L -O "$B/shared/ltx-2.5-22b-distilled/ltx-2.5-22b-distilled-transformer-int8.safetensors"
-curl.exe -L -O "$B/ltx-v1.1/kiyo-ltx-v1.1-lora.safetensors"
+curl.exe -L -O "$B/ltx-v1.2/kiyo-ltx-v1.2-lora.safetensors"
 curl.exe -L -O "$B/ltx-v1/kiyo-ltx-v1-vae.safetensors"
 curl.exe -L -O "$B/ltx-v1/kiyo-ltx-v1-prompt.safetensors"
 Get-FileHash *.safetensors -Algorithm SHA256
@@ -70,15 +71,16 @@ Write `curl.exe`, not `curl` (in Windows PowerShell 5.1 `curl` is an alias of an
 
 | File | Model | Size (bytes) | SHA-256 |
 | --- | --- | --- | --- |
-| `ltx-2.5-22b-distilled-transformer-int8.safetensors` | v1.1 | 13,364,075,432 | `43e7d04bb8778f608971062a01217f75e638fe2b9f49505fbcd8e9f0986bfb09` |
+| `ltx-2.5-22b-distilled-transformer-int8.safetensors` | v1.2, v1.1 | 13,364,075,432 | `43e7d04bb8778f608971062a01217f75e638fe2b9f49505fbcd8e9f0986bfb09` |
+| `kiyo-ltx-v1.2-lora.safetensors` | v1.2 | 1,308,756,368 | `78a98c2f09f7069ada663d5105ec0a8a6b6896d002cf65026b3e723efa3c23b4` |
 | `kiyo-ltx-v1.1-lora.safetensors` | v1.1 | 1,308,756,368 | `607b75857810ce3fdcdf74947bb039f0ddcccbd72f9bfee5770e04e979795d57` |
-| `kiyo-ltx-v1-vae.safetensors` | both | 1,452,269,922 | `685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d` |
-| `kiyo-ltx-v1-prompt.safetensors` | both | 8,388,704 | `46f8652e075d12b501f6a21bda80e373dd956aa0f1ce897ca0c82ff7b21af511` |
+| `kiyo-ltx-v1-vae.safetensors` | all | 1,452,269,922 | `685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d` |
+| `kiyo-ltx-v1-prompt.safetensors` | all | 8,388,704 | `46f8652e075d12b501f6a21bda80e373dd956aa0f1ce897ca0c82ff7b21af511` |
 | `kiyo-ltx-v1-transformer.safetensors` | v1 | 13,364,075,432 | `9712079e1b0ee20a9a47efbd0278cc4fb0eb7b88f9571e9d4d9fdfec70ccc94e` |
 
-For `kiyo-ltx-v1`, take `kiyo-ltx-v1-transformer.safetensors` from `ltx-v1/` into the folder with the VAE and the prompt (it needs neither the shared transformer nor the v1.1 LoRA).
-No file name of one model is used by the other, so the files of both can share one folder.
-Earlier versions of this page called the folder `~/kukkiri-ltx-v1` (`D:\kukkiri-ltx-v1`). If you already have v1 there, add the two v1.1 files to that folder and use it as it is.
+For `kiyo-ltx-v1`, take `kiyo-ltx-v1-transformer.safetensors` from `ltx-v1/` into the folder with the VAE and the prompt (it needs neither the shared transformer nor the LoRA of v1.1 or v1.2).
+The files that differ between the models have different names, so one folder can hold them all.
+Earlier versions of this page called the folder `~/kukkiri-ltx-v1` (`D:\kukkiri-ltx-v1`). If you already have v1 there, add the shared transformer and v1.2's LoRA to that folder and use it as it is. If you have v1.1, add only v1.2's LoRA.
 
 `kiyo-ltx-v1-lora.safetensors` in `ltx-v1/` is needed only for [converting v1 from the bf16 base](#5-converting-from-the-bf16-base) and for [another LoRA strength](#another-lora-strength---lora-strength) with v1.
 
@@ -87,18 +89,18 @@ Earlier versions of this page called the folder `~/kukkiri-ltx-v1` (`D:\kukkiri-
 Run from the jasna checkout with jasna's venv.
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri
 ```
 
 The examples below write to `model_weights/ltx-kukkiri`.
-To convert both v1 and v1.1, give each model its own output folder (`model_weights/ltx-kukkiri-v1.1`, for example).
-The transformer has the same file name for both, so a second conversion into one folder overwrites the first.
+To convert more than one model, give each its own output folder (`model_weights/ltx-kukkiri-v1.2`, for example).
+The transformer has the same file name for all of them, so a second conversion into one folder overwrites the first.
 
 The output folder gets three files, named like jasna's 2-step model (`--restoration-model-name ltx`).
 
@@ -108,13 +110,13 @@ The output folder gets three files, named like jasna's 2-step model (`--restorat
 | `vae.safetensors` | kukkiri's VAE: a hard link, or a copy where linking fails (on Windows, a copy of 1.5 GB when the weights and the output folder are on different drives) |
 | `vae-decoder-full.safetensors` | An empty file. This VAE takes no tuned decoder, but the model folder needs the name |
 
-For v1.1 the script dequantizes the shared transformer, adds the LoRA's 480 modules as `W + B·A` and quantizes the result (it prints `fused LoRA modules: 480, scale 1`).
+For v1.1 and v1.2 the script dequantizes the shared transformer, adds the LoRA's 480 modules as `W + B·A` and quantizes the result (it prints `fused LoRA modules: 480, scale 1`).
 That is the formula kukkiri fuses the two with at load.
 Adding v1's LoRA to the shared transformer this way gave the published v1 transformer to within its INT8 rounding (a relative difference per layer of at most 0.043, 0.017 on average; what the LoRA adds is 0.09 on average).
 The tensors the LoRA does not touch were bit-identical in the two transformers.
 
 The script ends by printing the largest relative error the conversion adds to a layer's output.
-About 0.014 is normal (for v1.1, 0.0143 on Linux and 0.0144 on Windows; for v1, 0.0142 on Linux and 0.0144 on Windows). It takes 15 to 19 seconds on an RTX 5080 and 40 seconds on an RTX 5060 Ti (v1).
+About 0.014 is normal (for v1.2, 0.0143 on Linux; for v1.1, 0.0143 on Linux and 0.0144 on Windows; for v1, 0.0142 on Linux and 0.0144 on Windows). It takes 15 to 19 seconds on an RTX 5080 and 40 seconds on an RTX 5060 Ti (v1).
 
 ### Another LoRA strength (`--lora-strength`)
 
@@ -125,13 +127,13 @@ kukkiri describes lower values as inventing less detail and restoring less firml
 jasna fuses the LoRA when converting, so each strength is a conversion of its own, into its own folder.
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri-s08 --lora-strength 0.8
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri-s08 --lora-strength 0.8
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri-s08 --lora-strength 0.8
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri-s08 --lora-strength 0.8
 ```
 
 v1's transformer already has the LoRA fused in, so v1 needs `kiyo-ltx-v1-lora.safetensors` too. The script adds only the difference to 1 (-0.2 for 0.8).
@@ -196,13 +198,13 @@ The GUI has no field for a model folder: it reads the LTX model from `model_weig
 Convert into that folder, or put the three files there.
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-restore
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-restore
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-restore
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-restore
 ```
 
 On Windows, if you have already converted into `model_weights\ltx-kukkiri`, a junction saves
@@ -237,7 +239,7 @@ series GPU. `--quant nvfp4` writes that file, `ltx-restore-alpha2-distill2-nvfp4
 (7.7 GB), beside the INT8 one; the two share the VAE files, so one folder serves both.
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri --quant nvfp4
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri --quant nvfp4
 .venv/bin/python -m jasna --input in.mp4 --output out.mp4 \
     --restoration-model-name ltx --restoration-model-path model_weights/ltx-kukkiri --ltx-fast
 ```
@@ -245,12 +247,12 @@ series GPU. `--quant nvfp4` writes that file, `ltx-restore-alpha2-distill2-nvfp4
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri --quant nvfp4
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri --quant nvfp4
 .venv\Scripts\python -m jasna --input in.mp4 --output out.mp4 `
     --restoration-model-name ltx --restoration-model-path model_weights\ltx-kukkiri --ltx-fast
 ```
 
-The error the script prints is about 0.10 here (0.1022 for v1, 0.0999 for v1.1): four bits round much more coarsely than
+The error the script prints is about 0.10 here (0.1022 for v1, 0.0999 for v1.1, 0.0998 for v1.2): four bits round much more coarsely than
 eight. Ten linears per block become NVFP4 (the attention projections and the feed-forward); the
 gate projections are stored in bf16, as in upstream's NVFP4 files. The quantizer is the one the
 runtime applies to activations (one scale per 16 inputs of a row, round to nearest); it is not
@@ -261,37 +263,37 @@ RTX 5060 Ti); later runs do not.
 
 ## 5. Converting from the bf16 base
 
-The transformers kukkiri publishes are rounded to INT8, for both models. v1's is LTX-2.5's
+The transformers kukkiri publishes are rounded to INT8, for every model. v1's is LTX-2.5's
 distilled transformer with the restore LoRA fused in and then rounded; the shared transformer of
-v1.1 is the same distilled transformer rounded as it is. Converting from the bf16 transformer and
+v1.1 and v1.2 is the same distilled transformer rounded as it is. Converting from the bf16 transformer and
 the LoRA instead rounds the weights once, not twice.
 
 | File | Size | From |
 | --- | --- | --- |
 | `ltx-2.5-22b-distilled-transformer-bf16.safetensors` | 42,018,190,584 bytes | <https://huggingface.co/Lightricks/LTX-2.5>, folder `diffusion_models/`. Needs a Hugging Face login that has accepted the license. Take the `distilled` file, not `dev` (same size). SHA-256 `31eb3cad89b9e54e99dd3baf286f70825ac4f6c660a70d9184d895be76d7bff4` |
-| `kiyo-ltx-v1.1-lora.safetensors` | 1,308,756,368 bytes | The LoRA of v1.1, one of the files of [section 1](#1-download-the-weights) |
+| `kiyo-ltx-v1.2-lora.safetensors` | 1,308,756,368 bytes | The LoRA of v1.2 (for v1.1, `kiyo-ltx-v1.1-lora.safetensors`), one of the files of [section 1](#1-download-the-weights) |
 | `kiyo-ltx-v1-lora.safetensors` | 1,308,756,832 bytes | The LoRA of v1, in kukkiri's `ltx-v1/` folder. SHA-256 `806ea78fcfdd09db0623f5f8f009606be472cb383c51359aa7d732308c3b10ce` |
 
 Put the LoRA of the model you convert in the folder with kukkiri's other files and pass the base with `--base`. The VAE
 and the prompt file are still read from that folder; kukkiri's transformer is not needed.
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri \
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri \
     --base ~/ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri `
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri `
     --base D:\ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
 ```
 
 Run it once per `--quant`. The script reads only the video branch of the base (its audio branch
 and connectors are skipped) and fuses the LoRA's 480 modules. The strength is the 1.0 that the
-metadata of v1's LoRA gives, and 1 for v1.1's LoRA, which has no metadata; `--lora-strength`
+metadata of v1's LoRA gives, and 1 for the LoRAs of v1.1 and v1.2, which have no metadata; `--lora-strength`
 multiplies it. When kukkiri's transformer is in the folder too, it also compares the two (for
-v1.1, against the shared transformer with the LoRA added). This is what v1 prints:
+v1.1 and v1.2, against the shared transformer with the LoRA added). This is what v1 prints:
 
 ```text
   fused LoRA modules: 480, scale 1
@@ -301,7 +303,7 @@ v1.1, against the shared transformer with the LoRA added). This is what v1 print
 A difference of that size is the rounding of kukkiri's INT8; a wrong base (the `dev` file) gives
 a larger one and tensors that are not identical.
 
-**For v1.1 this path has not been run on the real base** (only the tests, on small tensors, cover
+**For v1.1 and v1.2 this path has not been run on the real base** (only the tests, on small tensors, cover
 it). The numbers below are those of v1.
 
 What it buys is small. For INT8 the error per layer is 0.0145 either way (it is measured against
@@ -326,7 +328,7 @@ Five things differ; the converter and two runtime changes bridge them.
 The sampler settings are those of kukkiri's `ltx.py`: sigmas 1.0 / 0.725 / 0.0 (2 steps), no CFG,
 no STG. jasna reads them from the model file's metadata, so the converter only writes them.
 
-v1.1 adds the fusing of the LoRA. Its file holds `lora_A` and `lora_B` (rank 128, bf16) for ten
+v1.1 and v1.2 add the fusing of the LoRA. The LoRA file holds `lora_A` and `lora_B` (rank 128, bf16) for ten
 linears in each of the 48 blocks (the attention projections and the feed-forward), and no
 metadata. The script dequantizes the weight of the shared transformer, adds `B·A` and quantizes
 the sum as in the table above. The gate projections have no LoRA and stay those of the shared
@@ -335,11 +337,13 @@ transformer.
 The three runtime changes leave the behaviour with upstream's model files as it was.
 
 - **`position_fps`** (`jasna/ltx/sampler.py`, `jasna/ltx/transformer.py`): when the model file's metadata has `position_fps`, the temporal positions use that frame rate; without it they use upstream's 24. The key is this fork's own.
-- **Settings tag** (`jasna/settings_tag.py`, `jasna/ltx/model_files.py`): the converted file sits under the file name of upstream's 2-step model, so the `weights` key of the settings tag in the output cannot tell it from upstream's weights. The converter writes where the file came from as the `converted_from` metadata; when the runtime finds it, the tag carries it as `weights_source` in place of `weights_release` (the name of upstream's release). Examples: `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"` for v1, `"weights_source":"kukkiri ltx-2.5-22b-distilled-transformer-int8.safetensors + kiyo-ltx-v1.1-lora.safetensors (plain int8 + LoRA -> ConvRot int8)"` for v1.1.
+- **Settings tag** (`jasna/settings_tag.py`, `jasna/ltx/model_files.py`): the converted file sits under the file name of upstream's 2-step model, so the `weights` key of the settings tag in the output cannot tell it from upstream's weights. The converter writes where the file came from as the `converted_from` metadata; when the runtime finds it, the tag carries it as `weights_source` in place of `weights_release` (the name of upstream's release). Examples: `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"` for v1, `"weights_source":"kukkiri ltx-2.5-22b-distilled-transformer-int8.safetensors + kiyo-ltx-v1.1-lora.safetensors (plain int8 + LoRA -> ConvRot int8)"` for v1.1 (for v1.2 the LoRA's name there is `kiyo-ltx-v1.2-lora.safetensors`).
 - **Conv VAE** (`jasna/models/ltx_vae/conv_video_decoder.py`, `loader.py`): for a `CausalVideoAutoencoder` config the existing encoder is used, and the decoder is a convolutional one ported from ltx-core. It decodes a whole window in one pass. On GPUs that run it in bf16 (SM 8.0 and later) it is compiled with `torch.compile` for fixed shapes, as the encoder is. The first decode pays for the compile (a little over ten seconds on an RTX 5080); the result stays in torch's compile cache, so in later runs the first decode takes 2 to 3 s. GPUs that run it in fp32 (before SM 8.0) do not compile it.
 
 ## Status
 
+- **Linux** (RTX 5080, 2026-12-17, v0.13.1 base, `kiyo-ltx-v1.2`): the conversion took 19 s with an error of 0.0143 for INT8 and 12 s with 0.0998 for NVFP4. The two clips and seven configurations of the v1.1 entry below completed with the input's frame count. Denoising (0.82 s per window-step at 512 px, 2.27 s at 768 px, 0.59 s with `--ltx-fast`) and decoding (0.74 s and 1.67 s per window) took as long as with v1.1. The peak VRAM of the whole card was 13.7 to 15.1 GB for INT8 and 10.7 GB with `--ltx-fast`. Against v1.1's outputs the luma PSNR was 42.5 to 45.8 dB (two runs of v1.1 differ by 46.7 and 50.2 dB). The output's settings tag carries v1.2's `weights_source`.
+- **v1.2 against v1.1** (Linux, RTX 5080, 2026-12-17): nine clips from 480p to 4K (20 to 34 s, 512 px, `--ltx-auto-split 0`) ran with both, and the restored areas were compared in numbers. These show how large the difference is, not which is better. With v1.1 as 100, v1.2 gave 98 to 106 for texture, 98 to 112 for edge strength and 99 to 106 for flicker; another seed with v1.1 gave 100 to 102, 100 to 103 and 100 to 102. Two clips rose clearly above that range (a 1080p 59.94 fps clip with 106 / 112 / 106 and a 1080p 29.97 fps clip with 104 / 105 / 102), sharpness and flicker together. Without dropping every second frame of the 59.94 fps clip (`--retarget-high-fps off`) it was 107 / 117 / 110. These numbers say nothing about the stability kukkiri describes or how often hands and fingers are invented. The outputs have not been checked by eye yet.
 - **Linux** (RTX 5080, 2026-12-14, v0.13.1 base, `kiyo-ltx-v1.1`): the conversion took 19 s with an error of 0.0143 for INT8 and 15 s with 0.0999 for NVFP4. A 480p 30 s video (890 frames) completed at 512 px, with `--ltx-auto-split 0`, with `--secondary-restoration relayvsr` and with `--ltx-fast`; a 1080p 30 s video (899 frames) at 512 px, at 768 px (`--ltx-large-canvas`) and with `--secondary-restoration rtx-super-res`. All seven runs gave the input's frame count (9 windows each). At 512 px denoising took 0.81 s per window-step and decoding 0.74 s per window (2.26 s and 1.65 s at 768 px; 0.59 s per window-step with `--ltx-fast`), as in the v1 runs of the same day. The peak VRAM of the whole card was at the same level too (13.7 to 14.4 GB for INT8, 10.5 GB with `--ltx-fast`). Against v1's output for the same video and settings the luma PSNR was 42.7 to 45.7 dB (two runs of v1 differ by 46 to 50 dB). A model converted with `--lora-strength 0.8` completed on the 480p video as well, 46.1 dB luma PSNR from the output at strength 1. A user compared the v1.1 outputs by eye with the v1 outputs of the same clips and saw no large difference on these two clips.
 - **Windows** (RTX 5060 Ti, 2026-12-14, v0.13.1 base, `kiyo-ltx-v1.1`): the conversion took 36 s with an error of 0.0144 for INT8 and 26 s with 0.1023 for NVFP4. A 480p 30 s video (890 frames) completed at 512 px, with `--secondary-restoration relayvsr` and with `--ltx-fast`; a 1080p 30 s video (899 frames) at 512 px, at 768 px (`--ltx-large-canvas`) and with `--secondary-restoration rtx-super-res`. All six runs gave the input's frame count, in 81 to 171 s, with a peak VRAM of the whole card of 11.9 to 14.5 GB. The output's settings tag carries v1.1's `weights_source`. A user compared the outputs by eye with the v1 outputs of the same clips and found them on a par on this material.
 - **Linux** (RTX 5080, 2026-11-27, v0.12.4 base): the bundled test clip (1080p, 30 fps, 10 s) and a 30 s 1080p clip whose crops exceed 512 px (899 frames, 9 windows) ran to the end with the input's frame count. The LTX part of the 30 s clip took 40 s on the default 512 px canvas (denoise 0.85 s per window-step, decode 0.99 s per window) and 102 s at 768 px with `--ltx-large-canvas` (2.37 s and 2.35 s). Peak VRAM was 13.3 GB in both. LTX keeps blocks resident in whatever VRAM is free (37 of 48 here), so that figure is not what the model needs.
@@ -362,6 +366,6 @@ The three runtime changes leave the behaviour with upstream's model files as it 
 
 ## License and distribution
 
-- `kiyo-ltx-v1`, `kiyo-ltx-v1.1` and the shared transformer are derivatives of LTX-2.x under the LTX-2.x Community License (the publisher's notices: [ltx-v1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1/NOTICE.md), [ltx-v1.1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1.1/NOTICE.md), [shared/ltx-2.5-22b-distilled](https://huggingface.co/treehog/kukkiri/blob/main/shared/ltx-2.5-22b-distilled/NOTICE.md)). So are the converted files.
+- `kiyo-ltx-v1`, `kiyo-ltx-v1.1`, `kiyo-ltx-v1.2` and the shared transformer are derivatives of LTX-2.x under the LTX-2.x Community License (the publisher's notices: [ltx-v1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1/NOTICE.md), [ltx-v1.1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1.1/NOTICE.md), [ltx-v1.2](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1.2/NOTICE.md), [shared/ltx-2.5-22b-distilled](https://huggingface.co/treehog/kukkiri/blob/main/shared/ltx-2.5-22b-distilled/NOTICE.md)). So are the converted files.
 - Neither the weights nor the converted files are part of jasna's repository or distributions.
 - The converter records the source file name and the license in the output's metadata.

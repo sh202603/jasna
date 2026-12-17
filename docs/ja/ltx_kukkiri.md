@@ -1,7 +1,7 @@
 # kukkiri の LTX 重みを使う（`+modi`）
 
 [kukkiri](https://github.com/treehog2/kukkiri) は、モザイク復元用に fine-tune した LTX-2.5 の
-重み `kiyo-ltx-v1` と `kiyo-ltx-v1.1` を平文の safetensors で公開しています。
+重み `kiyo-ltx-v1`、`kiyo-ltx-v1.1`、`kiyo-ltx-v1.2` を平文の safetensors で公開しています。
 このフォークは公式リリースの LTX 重み（暗号化済み）を読めませんが、jasna の LTX 推論経路は
 公開コードなので、この重みを jasna の形式に変換すれば `--restoration-model-name ltx` で動きます。
 本書はその手順です。
@@ -11,43 +11,44 @@ LTX-2.x Community License の派生物なので、配布元から各自で取得
 （[ライセンスと配布](#ライセンスと配布)）。
 
 本書の内容は Linux x86-64（RTX 5080、16 GB）と Windows（RTX 5060 Ti、16 GB）で実行したものです。
-`kiyo-ltx-v1.1` は Linux だけで実行しています（[状態](#状態)）。
+`kiyo-ltx-v1.2` は Linux だけで実行しています（[状態](#状態)）。
 
-## 2 つのモデル
+## 3 つのモデル
 
-| | `kiyo-ltx-v1.1` | `kiyo-ltx-v1` |
+| | `kiyo-ltx-v1.2`、`kiyo-ltx-v1.1` | `kiyo-ltx-v1` |
 | --- | --- | --- |
-| 配布の形 | 復元 LoRA だけ（`ltx-v1.1/`）。kukkiri は読み込み時に、無改変の LTX-2.5 distilled の INT8 transformer（`shared/ltx-2.5-22b-distilled/`）へ結合する | 復元 LoRA を結合済みの INT8 transformer（`ltx-v1/`） |
+| 配布の形 | 復元 LoRA だけ（`ltx-v1.2/`、`ltx-v1.1/`）。kukkiri は読み込み時に、無改変の LTX-2.5 distilled の INT8 transformer（`shared/ltx-2.5-22b-distilled/`）へ結合する | 復元 LoRA を結合済みの INT8 transformer（`ltx-v1/`） |
 | VAE とプロンプト埋め込み | `ltx-v1/` のファイルを使う | `ltx-v1/` |
-| 変換のオプション | `--kiyo v1.1` | なし（既定） |
+| 変換のオプション | `--kiyo v1.2`、`--kiyo v1.1` | なし（既定） |
 
-`kiyo-ltx-v1.1` は 2026-12-14 に kukkiri v0.17.0 とともに公開されました。
-kukkiri のリリースノートによると、あいまいなモザイクで作り出すアーティファクト（手など）が v1 より減っていて、kukkiri は v1.1 を勧めています。
-このフォークで 2 本の素材（480p と 1080p、各 30 秒）の出力を目視で比べた範囲では、v1 との大きな違いは見られませんでした（[状態](#状態)）。
+`kiyo-ltx-v1.1` は 2026-12-14 に kukkiri v0.17.0 とともに、`kiyo-ltx-v1.2` は 2026-12-17 に v0.19.0 とともに公開されました。
+kukkiri の説明では、v1.1 はあいまいなモザイクで作り出すアーティファクト（手など）が v1 より減り、v1.2 は復元がより安定して、手や指を作り出すことがずっと少なくなっています。kukkiri が勧めているのは v1.2 です。
+このフォークで 2 本の素材（480p と 1080p、各 30 秒）の出力を目視で比べた範囲では、v1.1 と v1 の大きな違いは見られませんでした（[状態](#状態)）。
 共有の transformer は、kukkiri が v1.1 以降の版で共通に使う土台です。
-サンプラーの設定（2 step）、VAE、プロンプトは 2 つのモデルで同じで、jasna での速度と VRAM も同じでした（[状態](#状態)）。
+サンプラーの設定（2 step）、VAE、プロンプトは 3 つのモデルで同じで、jasna での速度と VRAM も同じでした（[状態](#状態)）。
 
-以下、変換のコマンドは v1.1 のものを書きます。
-`kiyo-ltx-v1` を変換するときは、コマンドから `--kiyo v1.1` を外します。
+以下、取得と変換のコマンドは v1.2 のものを書きます。
+`kiyo-ltx-v1.1` では、コマンドの `v1.2` を `v1.1` に読み替えます（LoRA のフォルダーとファイルの名前、`--kiyo` の値）。
+`kiyo-ltx-v1` を変換するときは、コマンドから `--kiyo v1.2` を外します。
 
 ## 必要なもの
 
 | | |
 | --- | --- |
 | GPU | INT8 の LTX 経路が動く NVIDIA GPU。16 GB で確認。高速モード（4 章）は RTX 50 シリーズ。 |
-| ディスク | 取得する重みは v1.1 が 16.1 GB、v1 が 14.8 GB（両方なら 29.5 GB）。変換後の transformer はモデルごとに 13.4 GB。VAE はハードリンクなので増えません。高速モードのファイルはさらに 7.7 GB、bf16 の base から変換する場合（5 章）は取得する重みがさらに 43.3 GB。 |
+| ディスク | 取得する重みは v1.2 と v1.1 がそれぞれ 16.1 GB、v1 が 14.8 GB。v1.2 と v1.1 は LoRA（1.3 GB）以外のファイルが共通なので、片方があれば、もう片方は 1.3 GB の追加で済みます（3 つ全部で 30.8 GB）。変換後の transformer はモデルごとに 13.4 GB。VAE はハードリンクなので増えません。高速モードのファイルはさらに 7.7 GB、bf16 の base から変換する場合（5 章）は取得する重みがさらに 43.3 GB。 |
 | jasna | このフォークの開発インストール（[Linux](building_linux.md)、[Windows](building_windows.md)）。ビルド済みの配布物（frozen build）では使えません（[既知の制限](#既知の制限)）。 |
 
 ## 1. 重みを取得する
 
 配布元は <https://huggingface.co/treehog/kukkiri> で、認証は要りません。
-v1.1 は、3 つのフォルダーにある 4 ファイルを 1 つのフォルダーに取ります。
+v1.2 は、3 つのフォルダーにある 4 ファイルを 1 つのフォルダーに取ります。
 
 ```bash
 mkdir -p ~/kukkiri-ltx && cd ~/kukkiri-ltx
 B=https://huggingface.co/treehog/kukkiri/resolve/main
 curl -L -O $B/shared/ltx-2.5-22b-distilled/ltx-2.5-22b-distilled-transformer-int8.safetensors
-curl -L -O $B/ltx-v1.1/kiyo-ltx-v1.1-lora.safetensors
+curl -L -O $B/ltx-v1.2/kiyo-ltx-v1.2-lora.safetensors
 curl -L -O $B/ltx-v1/kiyo-ltx-v1-vae.safetensors
 curl -L -O $B/ltx-v1/kiyo-ltx-v1-prompt.safetensors
 sha256sum *.safetensors
@@ -60,7 +61,7 @@ Windows（PowerShell）では次のとおりです。
 New-Item -ItemType Directory -Force D:\kukkiri-ltx; cd D:\kukkiri-ltx
 $B = "https://huggingface.co/treehog/kukkiri/resolve/main"
 curl.exe -L -O "$B/shared/ltx-2.5-22b-distilled/ltx-2.5-22b-distilled-transformer-int8.safetensors"
-curl.exe -L -O "$B/ltx-v1.1/kiyo-ltx-v1.1-lora.safetensors"
+curl.exe -L -O "$B/ltx-v1.2/kiyo-ltx-v1.2-lora.safetensors"
 curl.exe -L -O "$B/ltx-v1/kiyo-ltx-v1-vae.safetensors"
 curl.exe -L -O "$B/ltx-v1/kiyo-ltx-v1-prompt.safetensors"
 Get-FileHash *.safetensors -Algorithm SHA256
@@ -71,15 +72,16 @@ Get-FileHash *.safetensors -Algorithm SHA256
 
 | ファイル | 使うモデル | サイズ（バイト） | SHA-256 |
 | --- | --- | --- | --- |
-| `ltx-2.5-22b-distilled-transformer-int8.safetensors` | v1.1 | 13,364,075,432 | `43e7d04bb8778f608971062a01217f75e638fe2b9f49505fbcd8e9f0986bfb09` |
+| `ltx-2.5-22b-distilled-transformer-int8.safetensors` | v1.2、v1.1 | 13,364,075,432 | `43e7d04bb8778f608971062a01217f75e638fe2b9f49505fbcd8e9f0986bfb09` |
+| `kiyo-ltx-v1.2-lora.safetensors` | v1.2 | 1,308,756,368 | `78a98c2f09f7069ada663d5105ec0a8a6b6896d002cf65026b3e723efa3c23b4` |
 | `kiyo-ltx-v1.1-lora.safetensors` | v1.1 | 1,308,756,368 | `607b75857810ce3fdcdf74947bb039f0ddcccbd72f9bfee5770e04e979795d57` |
-| `kiyo-ltx-v1-vae.safetensors` | 両方 | 1,452,269,922 | `685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d` |
-| `kiyo-ltx-v1-prompt.safetensors` | 両方 | 8,388,704 | `46f8652e075d12b501f6a21bda80e373dd956aa0f1ce897ca0c82ff7b21af511` |
+| `kiyo-ltx-v1-vae.safetensors` | すべて | 1,452,269,922 | `685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d` |
+| `kiyo-ltx-v1-prompt.safetensors` | すべて | 8,388,704 | `46f8652e075d12b501f6a21bda80e373dd956aa0f1ce897ca0c82ff7b21af511` |
 | `kiyo-ltx-v1-transformer.safetensors` | v1 | 13,364,075,432 | `9712079e1b0ee20a9a47efbd0278cc4fb0eb7b88f9571e9d4d9fdfec70ccc94e` |
 
-`kiyo-ltx-v1` を使うときは、`ltx-v1/` の `kiyo-ltx-v1-transformer.safetensors` を VAE、プロンプトと同じフォルダーに取ります（共有の transformer と v1.1 の LoRA は要りません）。
-2 つのモデルのファイルは名前が重ならないので、1 つのフォルダーに一緒に置けます。
-本書の以前の版は、このフォルダーを `~/kukkiri-ltx-v1`（`D:\kukkiri-ltx-v1`）と書いていました。v1 を取得済みなら、そのフォルダーに v1.1 の 2 ファイルを足して、そのまま使えます。
+`kiyo-ltx-v1` を使うときは、`ltx-v1/` の `kiyo-ltx-v1-transformer.safetensors` を VAE、プロンプトと同じフォルダーに取ります（共有の transformer と、v1.1 や v1.2 の LoRA は要りません）。
+モデルごとのファイルは名前が重ならないので、1 つのフォルダーに一緒に置けます。
+本書の以前の版は、このフォルダーを `~/kukkiri-ltx-v1`（`D:\kukkiri-ltx-v1`）と書いていました。v1 を取得済みなら、そのフォルダーに共有の transformer と v1.2 の LoRA を足して、そのまま使えます。v1.1 を取得済みなら、足すのは v1.2 の LoRA だけです。
 
 `ltx-v1/` にある `kiyo-ltx-v1-lora.safetensors` は、v1 を [bf16 の base から変換する](#5-bf16-の-base-から変換する)ときと、v1 で [LoRA の強さを変える](#lora-の強さを変える--lora-strength)ときだけ使います。
 
@@ -88,17 +90,17 @@ Get-FileHash *.safetensors -Algorithm SHA256
 jasna の checkout で、jasna の venv から実行します。
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri
 ```
 
 以下の例は、変換先を `model_weights/ltx-kukkiri` として書きます。
-v1 と v1.1 の両方を変換するときは、変換先をモデルごとに分けます（例: `model_weights/ltx-kukkiri-v1.1`）。
+2 つ以上のモデルを変換するときは、変換先をモデルごとに分けます（例: `model_weights/ltx-kukkiri-v1.2`）。
 transformer のファイル名が同じなので、同じフォルダーに変換すると上書きされます。
 
 出力フォルダーには、jasna の 2-step モデル（`--restoration-model-name ltx`）のファイル名で次の 3 つができます。
@@ -109,13 +111,13 @@ transformer のファイル名が同じなので、同じフォルダーに変�
 | `vae.safetensors` | kukkiri の VAE。ハードリンク、できなければコピー（Windows では、元の重みと出力先が別のドライブだとコピーになり、1.5 GB 増えます） |
 | `vae-decoder-full.safetensors` | テンソルのない空のファイル。この VAE は調整済み decoder を使わないが、モデルフォルダーがこの名前を要求する |
 
-v1.1 では、スクリプトは共有の transformer を逆量子化し、LoRA の 480 モジュールを `W + B·A` で足してから量子化します（表示は `fused LoRA modules: 480, scale 1`）。
+v1.1 と v1.2 では、スクリプトは共有の transformer を逆量子化し、LoRA の 480 モジュールを `W + B·A` で足してから量子化します（表示は `fused LoRA modules: 480, scale 1`）。
 kukkiri が読み込み時にしている結合と同じ式です。
 この式で共有の transformer に v1 の LoRA を足すと、公開されている v1 の transformer と INT8 の丸めの範囲で一致しました（層ごとの相対差は最大 0.043、平均 0.017。LoRA が足す量は平均 0.09）。
 LoRA の掛からないテンソルは、2 つの transformer でビット単位で同じでした。
 
 スクリプトは最後に、変換が各層の出力に加える相対誤差の最大値を表示します。
-0.014 前後なら正常です（v1.1 は Linux で 0.0143、Windows で 0.0144。v1 は Linux で 0.0142、Windows で 0.0144）。
+0.014 前後なら正常です（v1.2 は Linux で 0.0143。v1.1 は Linux で 0.0143、Windows で 0.0144。v1 は Linux で 0.0142、Windows で 0.0144）。
 RTX 5080 では 15 秒から 19 秒、RTX 5060 Ti では 40 秒（v1）で終わります。
 
 ### LoRA の強さを変える（`--lora-strength`）
@@ -127,13 +129,13 @@ kukkiri の説明では、下げると作り出すディテールが減り、復
 jasna は LoRA を変換時に結合するので、強さごとに変換し、変換先を分けます。
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri-s08 --lora-strength 0.8
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri-s08 --lora-strength 0.8
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri-s08 --lora-strength 0.8
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri-s08 --lora-strength 0.8
 ```
 
 v1 は transformer が LoRA を結合済みなので、`kiyo-ltx-v1-lora.safetensors` も要ります。スクリプトは 1 との差の分（0.8 なら -0.2）だけを足します。
@@ -198,13 +200,13 @@ GUI にはモデルフォルダーを選ぶ欄がなく、LTX のモデルは `m
 変換の出力先をそこにするか、できた 3 ファイルをそこへ置いてください。
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-restore
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-restore
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-restore
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-restore
 ```
 
 Windows で、すでに `model_weights\ltx-kukkiri` へ変換してある場合は、変換し直さずに junction を張れます。
@@ -238,7 +240,7 @@ kukkiri の重みで走っているときは `(trial)` が付かず、ログの 
 VAE のファイルは共通なので、1 つのフォルダーで両方を使えます。
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri --quant nvfp4
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri --quant nvfp4
 .venv/bin/python -m jasna --input in.mp4 --output out.mp4 \
     --restoration-model-name ltx --restoration-model-path model_weights/ltx-kukkiri --ltx-fast
 ```
@@ -246,12 +248,12 @@ VAE のファイルは共通なので、1 つのフォルダーで両方を使�
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri --quant nvfp4
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri --quant nvfp4
 .venv\Scripts\python -m jasna --input in.mp4 --output out.mp4 `
     --restoration-model-name ltx --restoration-model-path model_weights\ltx-kukkiri --ltx-fast
 ```
 
-スクリプトが表示する誤差は 0.10 前後になります（実測は v1 で 0.1022、v1.1 で 0.0999）。4 bit の丸めは 8 bit よりずっと粗いためです。
+スクリプトが表示する誤差は 0.10 前後になります（実測は v1 で 0.1022、v1.1 で 0.0999、v1.2 で 0.0998）。4 bit の丸めは 8 bit よりずっと粗いためです。
 NVFP4 になるのはブロックあたり 10 個の Linear（attention の射影と feed-forward）で、gate の射影は bf16 で保存します。upstream の NVFP4 ファイルと同じ構成です。
 量子化は、ランタイムが活性に使うものと同じです（行の入力 16 個ごとに 1 つのスケール、最近接丸め）。データを使った較正はしていません。
 
@@ -260,34 +262,34 @@ NVFP4 になるのはブロックあたり 10 個の Linear（attention の射�
 ## 5. bf16 の base から変換する
 
 kukkiri が配布している transformer は、どちらのモデルのものも INT8 に丸めてあります。
-v1 のものは、LTX-2.5 の distilled の transformer に復元 LoRA を結合してから丸めたもの、v1.1 の共有の transformer は、同じ distilled の transformer をそのまま丸めたものです。
+v1 のものは、LTX-2.5 の distilled の transformer に復元 LoRA を結合してから丸めたもの、v1.1 と v1.2 の共有の transformer は、同じ distilled の transformer をそのまま丸めたものです。
 bf16 の transformer と LoRA から変換すれば、重みの丸めは 2 回ではなく 1 回で済みます。
 
 | ファイル | サイズ | 入手先 |
 | --- | --- | --- |
 | `ltx-2.5-22b-distilled-transformer-bf16.safetensors` | 42,018,190,584 バイト | <https://huggingface.co/Lightricks/LTX-2.5> の `diffusion_models/`。ライセンスに同意した Hugging Face のログインが要ります。`dev` ではなく `distilled` を取ります（サイズは同じです）。SHA-256 `31eb3cad89b9e54e99dd3baf286f70825ac4f6c660a70d9184d895be76d7bff4` |
-| `kiyo-ltx-v1.1-lora.safetensors` | 1,308,756,368 バイト | v1.1 の LoRA。[1 章](#1-重みを取得する)で取得したファイルです |
+| `kiyo-ltx-v1.2-lora.safetensors` | 1,308,756,368 バイト | v1.2 の LoRA（v1.1 では `kiyo-ltx-v1.1-lora.safetensors`）。[1 章](#1-重みを取得する)で取得したファイルです |
 | `kiyo-ltx-v1-lora.safetensors` | 1,308,756,832 バイト | v1 の LoRA。kukkiri の `ltx-v1/` にあります。SHA-256 `806ea78fcfdd09db0623f5f8f009606be472cb383c51359aa7d732308c3b10ce` |
 
 変換するモデルの LoRA を kukkiri のほかのファイルと同じフォルダーに置き、base を `--base` で渡します。
 VAE とプロンプトのファイルは、これまでどおりそのフォルダーから読みます。kukkiri の transformer は無くてもかまいません。
 
 ```bash
-.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.1 ~/kukkiri-ltx model_weights/ltx-kukkiri \
+.venv/bin/python scripts/ltx_lora_training/convert_kukkiri_ltx.py --kiyo v1.2 ~/kukkiri-ltx model_weights/ltx-kukkiri \
     --base ~/ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
 ```
 
 Windows:
 
 ```powershell
-.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.1 D:\kukkiri-ltx model_weights\ltx-kukkiri `
+.venv\Scripts\python scripts\ltx_lora_training\convert_kukkiri_ltx.py --kiyo v1.2 D:\kukkiri-ltx model_weights\ltx-kukkiri `
     --base D:\ltx-2.5-22b-distilled-transformer-bf16.safetensors --quant nvfp4
 ```
 
 `--quant` ごとに 1 回ずつ実行します。
 スクリプトは base の映像側だけを読み（音声側と connector は読み飛ばします）、LoRA の 480 モジュールを結合します。
-強さは、v1 の LoRA ではメタデータにある 1.0、メタデータを持たない v1.1 の LoRA では 1 で、`--lora-strength` を付けるとその倍になります。
-フォルダーに kukkiri の transformer もあれば、結合した重みをそれと比べます（v1.1 では、共有の transformer に LoRA を足したものと比べます）。次は v1 での表示です。
+強さは、v1 の LoRA ではメタデータにある 1.0、メタデータを持たない v1.1 と v1.2 の LoRA では 1 で、`--lora-strength` を付けるとその倍になります。
+フォルダーに kukkiri の transformer もあれば、結合した重みをそれと比べます（v1.1 と v1.2 では、共有の transformer に LoRA を足したものと比べます）。次は v1 での表示です。
 
 ```text
   fused LoRA modules: 480, scale 1
@@ -296,7 +298,7 @@ Windows:
 
 この大きさの差は、kukkiri の INT8 の丸めです。base を取り違える（`dev` のファイル）と、差が大きくなり、一致しないテンソルが出ます。
 
-**v1.1 は、この経路を実物の base では実行していません**（確認は小さなテンソルでのテストだけです）。以下の数値は v1 のものです。
+**v1.1 と v1.2 は、この経路を実物の base では実行していません**（確認は小さなテンソルでのテストだけです）。以下の数値は v1 のものです。
 
 得られるものは小さいです。
 INT8 では、層ごとの誤差はどちらの経路でも 0.0145 です（スクリプトは、量子化する元の重みに対する誤差を測ります）。2 つの INT8 ファイルの出力の差は、20 秒のクリップで PSNR 40.6 dB でした。
@@ -320,7 +322,7 @@ kukkiri の transformer は、テンソルの構成が jasna の LTX モデル�
 サンプラーの設定は kukkiri の `ltx.py` のものです（sigmas 1.0 / 0.725 / 0.0 の 2 step、CFG なし、STG なし）。
 jasna はこれをモデルファイルのメタデータから読むので、変換時に書き込むだけで済みます。
 
-v1.1 では、これに LoRA の結合が加わります。
+v1.1 と v1.2 では、これに LoRA の結合が加わります。
 LoRA のファイルは、48 ブロックそれぞれの 10 個の Linear（attention の射影と feed-forward）に `lora_A` と `lora_B`（rank 128、bf16）を持ち、メタデータはありません。
 スクリプトは、共有の transformer の重みを逆量子化し、`B·A` を足してから、上の表のとおりに量子化します。
 gate の射影には LoRA が掛からず、共有の transformer のままです。
@@ -328,11 +330,13 @@ gate の射影には LoRA が掛からず、共有の transformer のままで�
 ランタイムの変更は次の 3 つで、upstream のモデルファイルを読むときの動作は変えません。
 
 - **`position_fps`**（`jasna/ltx/sampler.py`、`jasna/ltx/transformer.py`）: モデルファイルのメタデータに `position_fps` があれば、時間位置をそのフレームレートで計算します。無ければ upstream と同じ 24 です。このキーはこのフォーク独自のものです。
-- **設定タグ**（`jasna/settings_tag.py`、`jasna/ltx/model_files.py`）: 変換後のファイルは upstream の 2-step モデルのファイル名で置くので、出力に書く設定タグの `weights` だけでは upstream の重みと区別できません。変換器はメタデータ `converted_from` に出所を書き、ランタイムはそれがあればタグの `weights_release`（upstream のリリース名）の代わりに `weights_source` として書きます。例: v1 は `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"`、v1.1 は `"weights_source":"kukkiri ltx-2.5-22b-distilled-transformer-int8.safetensors + kiyo-ltx-v1.1-lora.safetensors (plain int8 + LoRA -> ConvRot int8)"`。
+- **設定タグ**（`jasna/settings_tag.py`、`jasna/ltx/model_files.py`）: 変換後のファイルは upstream の 2-step モデルのファイル名で置くので、出力に書く設定タグの `weights` だけでは upstream の重みと区別できません。変換器はメタデータ `converted_from` に出所を書き、ランタイムはそれがあればタグの `weights_release`（upstream のリリース名）の代わりに `weights_source` として書きます。例: v1 は `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"`、v1.1 は `"weights_source":"kukkiri ltx-2.5-22b-distilled-transformer-int8.safetensors + kiyo-ltx-v1.1-lora.safetensors (plain int8 + LoRA -> ConvRot int8)"`（v1.2 では LoRA のファイル名が `kiyo-ltx-v1.2-lora.safetensors` になります）。
 - **conv VAE**（`jasna/models/ltx_vae/conv_video_decoder.py`、`loader.py`）: VAE の config が `CausalVideoAutoencoder` のとき、encoder は既存のものを使い、decoder は ltx-core から移植した畳み込み decoder を使います。window 全体を 1 回で decode します。bf16 で動く GPU（SM 8.0 以降）では、encoder と同じく形を固定して `torch.compile` でコンパイルします。最初の decode にはコンパイルの時間が十数秒かかります（RTX 5080）。結果は torch のコンパイルのキャッシュに残るので、次の実行からは最初の decode が 2〜3 秒で済みます。fp32 で動く GPU（SM 8.0 より前）ではコンパイルしません。
 
 ## 状態
 
+- **Linux**（RTX 5080、2026-12-17、v0.13.1 ベース、`kiyo-ltx-v1.2`）: 変換は INT8 が誤差 0.0143 で 19 秒、NVFP4 が 0.0998 で 12 秒でした。次の項目の v1.1 と同じ 2 本の素材と 7 構成が完走し、フレーム数は入力と一致しました。denoise（512 px で 0.82 秒 / window-step、768 px で 2.27 秒、`--ltx-fast` で 0.59 秒）と decode（0.74 秒 / window と 1.67 秒）の時間は v1.1 と同じです。カード全体の VRAM の最大は、INT8 で 13.7 から 15.1 GB、`--ltx-fast` で 10.7 GB でした。v1.1 の出力との差は、輝度の PSNR で 42.5 から 45.8 dB でした（v1.1 を 2 回実行したときの差は 46.7 と 50.2 dB）。出力の設定タグには v1.2 の `weights_source` が入りました。
+- **v1.2 と v1.1 の比較**（Linux、RTX 5080、2026-12-17）: 480p から 4K の 9 本（20 から 34 秒、512 px、`--ltx-auto-split 0`）を両方で処理し、復元された領域を数値で比べました。どちらが良いかではなく、違いの大きさを見る指標です。v1.1 を 100 とすると、v1.2 は質感が 98 から 106、輪郭の強さが 98 から 112、ちらつきが 99 から 106 でした。v1.1 の seed を変えたときは、順に 100 から 102、100 から 103、100 から 102 です。この範囲をはっきり超えて増えたのは 2 本（1080p の 59.94 fps の 1 本が 106 / 112 / 106、1080p の 29.97 fps の 1 本が 104 / 105 / 102）で、鮮明さとちらつきが一緒に増えています。59.94 fps の素材を間引かずに処理すると（`--retarget-high-fps off`）、前者は 107 / 117 / 110 でした。kukkiri の言う「安定」や、手や指を作り出す頻度は、この数値では分かりません。出力の目視はまだです。
 - **Linux**（RTX 5080、2026-12-14、v0.13.1 ベース、`kiyo-ltx-v1.1`）: 変換は INT8 が誤差 0.0143 で 19 秒、NVFP4 が 0.0999 で 15 秒でした。480p の 30 秒素材（890 フレーム）は 512 px、`--ltx-auto-split 0`、`--secondary-restoration relayvsr`、`--ltx-fast` の 4 通り、1080p の 30 秒素材（899 フレーム）は 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` の 3 通りで完走し、フレーム数は入力と一致しました（どれも 9 window）。512 px で denoise は 0.81 秒 / window-step、decode は 0.74 秒 / window（768 px は 2.26 秒と 1.65 秒、`--ltx-fast` の denoise は 0.59 秒）で、同じ日の v1 の実行と同じです。カード全体の VRAM の最大も同じ水準でした（INT8 は 13.7 から 14.4 GB、`--ltx-fast` は 10.5 GB）。同じ素材と設定での v1 の出力との差は、輝度の PSNR で 42.7 から 45.7 dB でした（v1 を 2 回実行したときの差は 46 から 50 dB）。`--lora-strength 0.8` で変換したモデルも 480p の素材で完走し、強さ 1 の出力との差は 輝度の PSNR で 46.1 dB でした。v1.1 の出力は、利用者が同じ素材の v1 の出力と目視で比べ、この 2 本の素材では大きな違いはありませんでした。
 - **Windows**（RTX 5060 Ti、2026-12-14、v0.13.1 ベース、`kiyo-ltx-v1.1`）: 変換は INT8 が誤差 0.0144 で 36 秒、NVFP4 が 0.1023 で 26 秒でした。480p の 30 秒素材（890 フレーム）は 512 px、`--secondary-restoration relayvsr`、`--ltx-fast` の 3 通り、1080p の 30 秒素材（899 フレーム）は 512 px、768 px（`--ltx-large-canvas`）、`--secondary-restoration rtx-super-res` の 3 通りで完走し、フレーム数は入力と一致しました。実行時間は 81 秒から 171 秒、カード全体の VRAM の最大は 11.9 から 14.5 GB です。出力の設定タグには v1.1 の `weights_source` が入りました。利用者が同じ素材の v1 の出力と目視で比べ、この素材では同等の水準でした。
 - **Linux**（RTX 5080、2026-11-27、v0.12.4 ベース）: 同梱のテストクリップ（1080p、30 fps、10 秒）と、crop が 512 px を超える 1080p の 30 秒素材（899 フレーム、9 window）が完走し、フレーム数は入力と一致しました。30 秒素材の LTX 部分は、既定の 512 px canvas で 40 秒（denoise 0.85 秒 / window-step、decode 0.99 秒 / window）、`--ltx-large-canvas` の 768 px で 102 秒（同 2.37 秒、2.35 秒）でした。VRAM の最大はどちらも 13.3 GB です。LTX は空いている VRAM をブロックの常駐に使うので（48 ブロック中 37）、この値は必要量ではありません。
@@ -355,6 +359,6 @@ gate の射影には LoRA が掛からず、共有の transformer のままで�
 
 ## ライセンスと配布
 
-- `kiyo-ltx-v1` と `kiyo-ltx-v1.1`、共有の transformer は LTX-2.x の派生物で、LTX-2.x Community License に従います（配布元の告知: [ltx-v1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1/NOTICE.md)、[ltx-v1.1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1.1/NOTICE.md)、[shared/ltx-2.5-22b-distilled](https://huggingface.co/treehog/kukkiri/blob/main/shared/ltx-2.5-22b-distilled/NOTICE.md)）。変換後のファイルも同じです。
+- `kiyo-ltx-v1`、`kiyo-ltx-v1.1`、`kiyo-ltx-v1.2` と、共有の transformer は LTX-2.x の派生物で、LTX-2.x Community License に従います（配布元の告知: [ltx-v1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1/NOTICE.md)、[ltx-v1.1](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1.1/NOTICE.md)、[ltx-v1.2](https://huggingface.co/treehog/kukkiri/blob/main/ltx-v1.2/NOTICE.md)、[shared/ltx-2.5-22b-distilled](https://huggingface.co/treehog/kukkiri/blob/main/shared/ltx-2.5-22b-distilled/NOTICE.md)）。変換後のファイルも同じです。
 - 重みも変換後のファイルも、jasna のリポジトリや配布物には含めません。
 - 変換スクリプトは、出力のメタデータに元のファイル名とライセンス名を書き込みます。

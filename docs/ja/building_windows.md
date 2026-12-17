@@ -330,7 +330,7 @@ RelayVSR は 2 か所で使えます。`--upscale relayvsr`（全画面アップ
 
 ### 6.4 オプション: kukkiri の LTX 重み
 
-[kukkiri](https://github.com/treehog2/kukkiri) が平文の safetensors で公開しているモザイク復元用の LTX-2.5 重み（`kiyo-ltx-v1.1` と `kiyo-ltx-v1`）は、同梱のスクリプト `scripts\ltx_lora_training\convert_kukkiri_ltx.py` で変換すると、jasna の LTX 経路で使えます（CLI は `--restoration-model-name ltx --restoration-model-path <変換先のフォルダー>`、GUI は変換先を `model_weights\ltx-restore\` にする）。重みは jasna に含まれず、配布元から各自で取得します（v1.1 は 16.1 GB、v1 は 14.8 GB。変換後の transformer が別に 13.4 GB）。16 GB の GPU で確認しており、frozen ビルドでは使えません。手順は [ltx_kukkiri.md](ltx_kukkiri.md)。
+[kukkiri](https://github.com/treehog2/kukkiri) が平文の safetensors で公開しているモザイク復元用の LTX-2.5 重み（`kiyo-ltx-v1.2`、`kiyo-ltx-v1.1`、`kiyo-ltx-v1`）は、同梱のスクリプト `scripts\ltx_lora_training\convert_kukkiri_ltx.py` で変換すると、jasna の LTX 経路で使えます（CLI は `--restoration-model-name ltx --restoration-model-path <変換先のフォルダー>`、GUI は変換先を `model_weights\ltx-restore\` にする）。重みは jasna に含まれず、配布元から各自で取得します（v1.2 と v1.1 は各 16.1 GB、v1 は 14.8 GB。変換後の transformer が別に 13.4 GB）。16 GB の GPU で確認しており、frozen ビルドでは使えません。手順は [ltx_kukkiri.md](ltx_kukkiri.md)。
 
 ### 6.5 オプション: LTX の native block を先にビルドする
 
@@ -492,7 +492,7 @@ uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
 - **`--ltx-previous-models` は無くなりました。** 代わりにモデル名 `--restoration-model-name ltx-v1`（2-step）か `ltx-4step-v1`（4-step）を使います。`alpha1` の名前のままの kukkiri のフォルダーは、改名するか `ltx-v1` で読みます（[ltx_kukkiri.md](ltx_kukkiri.md#0124modi-で変換したフォルダーを使う)）。
 - **保存済みの LTX の進行状況**（`.<出力名>.jasna-resume`）は引き継がれません。`0.13.0+modi` で中断したジョブを同じコマンドで流すと、`Saved progress no longer matches the input, settings or app version` と出ます。端末で実行していれば、保存分を捨てて最初からやり直すかを尋ねられます（GUI も同じ確認を出します）。スクリプトやリダイレクトでの実行はエラーで止まるので、そのフォルダーを消してからやり直します。中断中のジョブは、更新の前に終わらせておくと無駄がありません。
 - **スクリプトから実行している場合**は、次の 2 点も変わります。`--restoration-model-name none` だけの実行は、エラーで終わらず動画を再エンコードします。LTX のジョブに既定以外の `--temporal-overlap` を付けると、効果が無いという警告が出ます（実行は続きます）。
-- **kukkiri の重み**: 変換済みのフォルダー（`alpha2` の名前のもの）は、変換し直さずに使えます。kukkiri が勧めている新しい `kiyo-ltx-v1.1` を使う場合だけ、2 ファイル（計 14.7 GB）を追加で取得して、`--kiyo v1.1` で別のフォルダーへ変換します（[ltx_kukkiri.md](ltx_kukkiri.md)）。v1 のフォルダーは残しておけます。
+- **kukkiri の重み**: 変換済みのフォルダー（`alpha2` の名前のもの）は、変換し直さずに使えます。kukkiri が勧めている新しい `kiyo-ltx-v1.2` を使う場合だけ、足りないファイルを追加で取得して（v1 だけがあれば 2 ファイルで計 14.7 GB、v1.1 の元の重みがあれば LoRA の 1.3 GB だけ）、`--kiyo v1.2` で別のフォルダーへ変換します（[ltx_kukkiri.md](ltx_kukkiri.md)）。変換済みのほかのフォルダーは残しておけます。
 - **RelayVSR を使う場合**: RelayVSR の checkout が `d21ecae`（2026-12-06）以降なら、更新は要りません（先端の `3decc41` に上げても出力は同じです）。それより古い checkout は `git pull` で更新します（[worker_upscale.md](worker_upscale.md)）。
 
 ### 9.4 確認する
