@@ -13,7 +13,7 @@ LTX と静止画の復元は支援者向けです。
 >
 > **このフォークは Jasna のソースのうち公開されている部分だけで作られています。** 非公開のサブモジュール `jasna/protection`（ライセンス有効化と、暗号化された支援者モデルの復号）は**含まれていない**ため、**UNet 4x・SD 1.5 はこのビルドでは動かず、LTX は自前モデルか変換した公開重みでのみ動きます**。LTX の重みは暗号化（`.enc`）されて配布され、復号できるのは公式リリースだけです。リリース版の重みでは `--restoration-model-name ltx` と GUI の LTX モードはここでは失敗し、`--ltx-trial` は何も復元せず速度を測るだけです。リリース版の LTX 重みや支援者モデルが必要な場合は公式の [**Kruk2/jasna**](https://github.com/Kruk2/jasna) リリースを使ってください。一方、jasna の LTX 推論経路そのものは公開コードで、平文の safetensors を読み込めます。[docs/ja/ltx_lora_training.md](docs/ja/ltx_lora_training.md) は、公開の LTX-2.3 チェックポイントと、モザイク/原画ペアで学習した IC-LoRA から、その経路向けのモデルを作る手順です。それ以外（検出、BasicVSR++ 復元、RTX/TVAI の二次復元、区間エディター、VR180、ストリーミング、エクスポート後アクション）は通常どおり動作します。
 >
-> 上流 [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.1** をベースにした改変ビルドで、次を追加しています。
+> 上流 [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.2** をベースにした改変ビルドで、次を追加しています。
 >
 > - **BasicVSR++ 向けの二次復元**: **SwiftVR**（`--secondary-restoration swiftvr-inline`）と **SwiftVR distill**（`swiftvr-distill`）。どちらも CLI のみ。**RTX Super Res** の追加ノブ 2 つ（`--rtx-strength`、`--rtx-highbitrate`）。[docs/ja/swiftvr.md](docs/ja/swiftvr.md) を参照。
 > - **LTX の window の鮮明化**（LTX モデル + `--secondary-restoration rtx-super-res`）: LTX の compose 段で、LTX 自身のブレンドの前に、すべての window の canvas に RTX Super Res の deblur を掛けます。上流にも同じオプションがありますが、対象は拡大される window だけで、deblur は既定で掛かりません。このフォークは全 window を対象にし、deblur の既定を `low` にしています。このビルドが読める LTX 重み（平文の safetensors。暗号化されたリリースの重みは不可）でのみ使えます。[docs/ja/changes_vs_upstream.md §3.3](docs/ja/changes_vs_upstream.md#33-ltx-の-window-の鮮明化--secondary-restoration-rtx-super-res) を参照。
@@ -24,7 +24,7 @@ LTX と静止画の復元は支援者向けです。
 > - **SwiftVR / RelayVSR の全画面アップスケール**（`--upscale swiftvr` / `relayvsr`、CLI のみ）: 上流の upscaler と並べて使えます。上流の `--restoration-model-name none` と組み合わせれば、復元済みの動画にも掛けられます。LTX モデルと RelayVSR の組み合わせでは、`--upscale-order before` で拡大を復元の前に行えます。[docs/ja/worker_upscale.md](docs/ja/worker_upscale.md) を参照。
 > - **Windows on ARM でのソース実行**（利用者の pull request から。このフォークは実機で確認していません）: 検出と LTX の kernel を切り替える環境変数（オプトイン）と、Windows on ARM でだけ働く kernel の設定。x64 の既定の動作は、LTX のモデルファイルの読み方を除いて変わりません。Windows では（x64 でも ARM でも）モデルファイルをメモリマップせずに読み、読み込み中に RAM が跳ね上がるのを避けます。[docs/ja/changes_vs_upstream.md §9](docs/ja/changes_vs_upstream.md#9-windows-on-arm) を参照。
 >
-> **`0.13.0+modi` から更新する方へ。** フォークの機能は外していません。同じコマンドでも変わる点は、LTX の `--ltx-auto-split` が既定で有効になったこと、`--ltx-previous-models` がモデル名 `ltx-v1` / `ltx-4step-v1` に置き換わったこと、mmengine を入れなくなったことです（[変更点サマリの付録 D](docs/ja/changes_vs_upstream.md#付録-d-0130modi-からの変化)）。更新の手順はビルドガイドの 9 節です（[Linux](docs/ja/building_linux.md#9-0130modi-からの更新)、[Windows](docs/ja/building_windows.md#9-0130modi-からの更新)）。`0.12.4+modi` 以前から更新する場合は、先に[付録 C](docs/ja/changes_vs_upstream.md#付録-c-0124modi-からの統廃合)を読んでください（`0.13.0+modi` で外した機能と、旧版（タグ `modi-v0124-final`）にとどまる方法）。
+> **`0.13.1+modi` から更新する方へ。** フォークの機能もオプションも外していません。`git pull` の fast-forward で更新できます。同じコマンドでも変わる点は、LTX の出力（トラックが分かれる箇所と合流する箇所にフェードが入る）と、`0.13.1+modi` が保存した LTX の進行状況を再開できないことです（[変更点サマリの付録 E](docs/ja/changes_vs_upstream.md#付録-e-0131modi-からの変化)）。更新の手順はビルドガイドの 9 節です（[Linux](docs/ja/building_linux.md#9-0131modi-からの更新)、[Windows](docs/ja/building_windows.md#9-0131modi-からの更新)）。`0.13.0+modi` から更新する場合は 9.6 節と[付録 D](docs/ja/changes_vs_upstream.md#付録-d-0130modi-からの変化)も読んでください。`0.12.4+modi` 以前から更新する場合は、先に[付録 C](docs/ja/changes_vs_upstream.md#付録-c-0124modi-からの統廃合)を読んでください（`0.13.0+modi` で外した機能と、旧版（タグ `modi-v0124-final`）にとどまる方法）。
 >
 > - **上流との変更点一覧:** [docs/ja/changes_vs_upstream.md](docs/ja/changes_vs_upstream.md)。層別に、各機能の状態付き。機能別のガイドは下の[`+modi` のガイド](#上級者向け)にあります。
 > - **ソースから実行します。** セットアップはビルドガイド（[Linux](docs/ja/building_linux.md)、[Windows](docs/ja/building_windows.md)）に従ってください。Windows 向けには `scripts/build_nuitka.py` で実験的なバンドルを作れます（[docs/ja/frozen_build.md](docs/ja/frozen_build.md)）。
@@ -182,7 +182,8 @@ GitHub からのみダウンロードしてください。
   （英語版と日本語版）。新規のセットアップにも更新にも使える。`0.13.0+modi` 向けの版は、新規の
   セットアップと更新のどちらも Windows で実行して確認した（2026-12-06）。`0.13.1+modi` では
   ガイドの更新を Windows で実行し（2026-12-14）、`preflight.ps1` を PowerShell 5.1 と 7 で流したが、
-  スキルを通しての実行はしていない。
+  スキルを通しての実行はしていない。`0.13.2+modi` 向けに直した版（更新が `git pull` になった）は
+  Windows で未実行。
 
 ## ライセンス
 

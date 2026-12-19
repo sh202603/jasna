@@ -13,7 +13,7 @@ LTX 和静态图片修复功能供支持者使用。
 >
 > **本分支只包含 Jasna 源码中公开的部分。** 私有子模块 `jasna/protection`（许可证激活以及加密的支持者模型的解密）**不在其中**，因此 **UNet 4x 和 SD 1.5 在本构建中不可用，LTX 仅能使用自训练模型或转换后的公开权重**。LTX 模型权重以加密形式（`.enc`）分发，只有官方发布版能解密：使用发布版权重时，`--restoration-model-name ltx` 和 GUI 的 LTX 模式在这里会失败，`--ltx-trial` 只测速度、不做任何修复。如需发布版 LTX 权重或支持者模型，请使用官方 [**Kruk2/jasna**](https://github.com/Kruk2/jasna) 发布版。不过 jasna 的 LTX 推理路径本身是公开代码，可以加载明文 safetensors：[docs/en/ltx_lora_training.md](docs/en/ltx_lora_training.md)（英文）介绍如何用公开的 LTX-2.3 检查点和在马赛克/原图对上训练的 IC-LoRA 为其构建模型。其他一切（检测、BasicVSR++ 修复、RTX/TVAI 二级修复、区间编辑器、VR180、流媒体、导出后操作）均正常工作。
 >
-> 基于上游 [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.1** 的改版构建，新增：
+> 基于上游 [Kruk2/jasna](https://github.com/Kruk2/jasna) **v0.13.2** 的改版构建，新增：
 >
 > - **BasicVSR++ 的二级修复**：**SwiftVR**（`--secondary-restoration swiftvr-inline`）和 **SwiftVR distill**（`swiftvr-distill`），均仅限 CLI；以及 **RTX Super Res** 的两个额外参数（`--rtx-strength`、`--rtx-highbitrate`）。参见 [docs/en/swiftvr.md](docs/en/swiftvr.md)。
 > - **LTX 窗口锐化**（LTX 模型 + `--secondary-restoration rtx-super-res`）：在 LTX 的合成阶段、LTX 自身混合之前，对每个窗口画布施加 RTX Super Res 的 deblur。上游也有这个选项，但只作用于被放大的窗口，且默认不做 deblur；本分支作用于所有窗口，deblur 默认为 `low`。仅适用于本构建能加载的 LTX 权重（明文 safetensors，而非加密的发布版权重）。参见 [docs/en/changes_vs_upstream.md §3.3](docs/en/changes_vs_upstream.md#33-sharpening-ltx-windows---secondary-restoration-rtx-super-res)。
@@ -24,7 +24,7 @@ LTX 和静态图片修复功能供支持者使用。
 > - **用 SwiftVR / RelayVSR 做整帧放大**（`--upscale swiftvr` / `relayvsr`，仅 CLI）：与上游的放大模型并列使用。配合上游的 `--restoration-model-name none`，也可用于已修复的视频。LTX 模型与 RelayVSR 组合时，可用 `--upscale-order before` 先放大再修复。参见 [docs/en/worker_upscale.md](docs/en/worker_upscale.md)。
 > - **在 Windows on ARM 上从源码运行**（来自用户的 pull request，本分支未在实机上验证）：用于切换检测和 LTX kernel 的环境变量（需手动开启），以及仅在 Windows on ARM 上生效的 kernel 配置。x64 上的默认行为除 LTX 模型文件的读取方式外均不变：在 Windows 上（x64 和 ARM 均如此），读取模型文件时不再使用内存映射，以避免加载期间内存占用骤增。参见 [docs/en/changes_vs_upstream.md §9](docs/en/changes_vs_upstream.md#9-windows-on-arm)（英文）。
 >
-> **从 `0.13.0+modi` 更新？** 本分支的功能没有移除。同一条命令的变化有：LTX 的 `--ltx-auto-split` 现在默认开启，`--ltx-previous-models` 改为模型名 `ltx-v1` / `ltx-4step-v1`，不再安装 mmengine（见[变更说明的附录 D](docs/en/changes_vs_upstream.md#appendix-d-changes-since-0130modi)，英文）。更新步骤见构建指南第 9 节（[Linux](docs/en/building_linux.md#9-updating-from-0130modi)、[Windows](docs/en/building_windows.md#9-updating-from-0130modi)，英文）。如果从 `0.12.4+modi` 或更早的版本更新，请先阅读[附录 C](docs/en/changes_vs_upstream.md#appendix-c-consolidation-since-0124modi)（英文）：其中列出 `0.13.0+modi` 移除的功能，以及如何停留在旧版本（标签 `modi-v0124-final`）。
+> **从 `0.13.1+modi` 更新？** 本分支的功能和选项都没有移除，用 `git pull` 的 fast-forward 即可更新。同一条命令的变化有：LTX 的输出（轨迹分开或合并处加入了淡入淡出），以及 `0.13.1+modi` 保存的 LTX 进度无法继续（见[变更说明的附录 E](docs/en/changes_vs_upstream.md#appendix-e-changes-since-0131modi)，英文）。更新步骤见构建指南第 9 节（[Linux](docs/en/building_linux.md#9-updating-from-0131modi)、[Windows](docs/en/building_windows.md#9-updating-from-0131modi)，英文）。如果从 `0.13.0+modi` 更新，请同时阅读第 9.6 节和[附录 D](docs/en/changes_vs_upstream.md#appendix-d-changes-since-0130modi)（英文）。如果从 `0.12.4+modi` 或更早的版本更新，请先阅读[附录 C](docs/en/changes_vs_upstream.md#appendix-c-consolidation-since-0124modi)（英文）：其中列出 `0.13.0+modi` 移除的功能，以及如何停留在旧版本（标签 `modi-v0124-final`）。
 >
 > - **与上游的完整变更:** [docs/en/changes_vs_upstream.md](docs/en/changes_vs_upstream.md)（英文），按层级整理并附各功能的状态；各功能的指南见下方的[`+modi` 指南](#高级用法)。
 > - **从源码运行。** 请按构建指南（[Linux](docs/en/building_linux.md)、[Windows](docs/en/building_windows.md)，英文）安装本分支；Windows 可用 `scripts/build_nuitka.py` 构建实验性的打包版本（[docs/en/frozen_build.md](docs/en/frozen_build.md)）。
@@ -181,7 +181,7 @@ Jasna 是免费的。你的支持用于训练新模型，主要是租用 GPU。�
 - [在 Linux 上构建](docs/en/building_linux.md)、[在 Windows 上构建](docs/en/building_windows.md)、
   [Windows 打包版本](docs/en/frozen_build.md)：从源码安装与打包。
 - [用于 Windows 构建指南的代理技能](scripts/agent_skills/README.md)：让 AI 编码代理按步骤执行
-  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。面向 `0.13.0+modi` 的版本，全新安装和更新均已在 Windows 上实际运行并确认（2026-12-06）；对于 `0.13.1+modi`，已在 Windows 上运行指南的更新步骤（2026-12-14），并在 PowerShell 5.1 和 7 下运行了 `preflight.ps1`，但尚未按技能完整执行。
+  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。面向 `0.13.0+modi` 的版本，全新安装和更新均已在 Windows 上实际运行并确认（2026-12-06）；对于 `0.13.1+modi`，已在 Windows 上运行指南的更新步骤（2026-12-14），并在 PowerShell 5.1 和 7 下运行了 `preflight.ps1`，但尚未按技能完整执行。针对 `0.13.2+modi` 修订的版本（更新改为 `git pull`）尚未在 Windows 上运行。
 
 ## 许可证
 

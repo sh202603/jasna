@@ -231,14 +231,17 @@ several of its steps need the user's yes first:
 
 - **Removed features come first.** Read the whole section before running
   anything. Where it lists features the new base no longer has (at
-  `0.13.1+modi` that is Section 9.6, for a setup older than `0.13.0+modi`),
+  `0.13.2+modi` that is Section 9.7, for a setup older than `0.13.0+modi`),
   show the user that list and ask whether they use any of it; if they do,
   stop: the guide tells them how to stay on the old tag.
 - **Commands that now behave differently.** The section lists them (Section
-  9.3 at `0.13.1+modi`). Pass the list on before the update, not after.
-- **The code update discards local work.** `modi` is rebuilt on each base, so
-  the guide resets it to `origin/modi`. Before running that block, and before
-  any `git fetch`, show the output of `git status --short` and
+  9.3 at `0.13.2+modi`). Pass the list on before the update, not after.
+- **The guide's block decides how the code is updated.** When the block is a
+  `git pull --ff-only` (from `0.13.1+modi` to `0.13.2+modi`), local work is
+  not lost. When it is a `git reset --hard origin/modi` (an update across a
+  base on which the history was rebuilt, as from `0.13.0+modi` or older), it
+  discards local work. Before running that block, and before any `git fetch`,
+  show the output of `git status --short` and
   `git log --oneline origin/modi..modi` and get a yes. (After a fetch the log
   would list the whole old history instead of the user's own commits. The
   block does not stop on its own when the status is not clean.)
@@ -252,78 +255,102 @@ several of its steps need the user's yes first:
 
 Finish with S7 and S8. The checker also reports leftovers of the old base.
 
-The update section covers one starting base. If the setup is older than that
-base, or the guide has no update section, do not improvise an in-place
-upgrade: update the code the way the update section does, read the newest
+The body of the update section covers one starting base. Older starting
+bases are in the parts at the end of the section (Sections 9.6 and 9.7 at
+`0.13.2+modi`). If no part fits the setup, or the guide has no update section,
+do not improvise an in-place upgrade: update the code the way the update section does, read the newest
 entries of the guide's Appendix B for what changed, then (after a yes) create
 a new venv and run S3 to S8. The model weights and the TensorRT engine caches
 stay where they are.
 
-### From `0.13.0+modi` to `0.13.1+modi`
+### From `0.13.1+modi` to `0.13.2+modi`
 
-This update is a light one: nothing is built again and no feature was
-removed. The steps and commands are in Sections 9.1 to 9.5 of the guide; this
-part only lists what an agent has to watch. The update section of
-`0.13.1+modi` was run by hand on Windows (2026-12-14), not through this skill.
+This update is a light one: nothing is built again, and no feature or option
+was removed. The code is updated with a fast-forward `git pull`. The steps and
+commands are in Sections 9.1 to 9.5 of the guide; this part only lists what an
+agent has to watch. The update section of `0.13.2+modi` has not been run on
+Windows yet.
 
 **Ask these together before you start.**
 
-- Is an LTX job interrupted? Progress saved by `0.13.0+modi` (the folder
+- Is an LTX job interrupted? Progress saved by `0.13.1+modi` (the folder
   `.<output name>.jasna-resume` next to the output file) cannot be used after
   the update. The user decides whether to finish the job first or to drop it.
-- Does `modi` carry the user's own commits or uncommitted changes? (Show the
-  output named under "The code update discards local work" above.)
 - Do they use LTX? If so, pass on the changes of Section 9.3, above all that
-  `--ltx-auto-split` is now on by default, which changes the result of a
-  command that restored with LTX alone, and that `--ltx-previous-models` is
-  gone.
+  the same command no longer gives the LTX output of the previous version.
 - Was the native LTX block built in Section 6.5? (If nobody knows, the
   `ltx native block` line of `check_setup.py` tells after the update.)
-- Do they use RelayVSR? If so, look at the commit of its checkout (Section
-  9.3 says from which commit on no update is needed). Update the RelayVSR
-  checkout only after a yes.
 
 **Do not:**
 
+- use `git reset --hard`. `git pull --ff-only` stops when `modi` carries the
+  user's own commits. Nothing has changed at that point: show the output and
+  wait to be told how to bring the update in;
 - create a new `.venv`, rebuild the VALI wheel, or delete the TensorRT
   engines in `model_weights\`;
-- remove mmengine. The guide shows how, but the user decides. If the default
-  restoration model is the 287 MB full file, removing it stops every default
-  run;
-- convert a converted kukkiri folder again. Download (1.3 to 14.7 GB) and convert
-  `kiyo-ltx-v1.2` only when asked;
+- convert a converted kukkiri folder again, or update the RelayVSR and
+  SwiftVR checkouts (this base does not need it);
 - delete a `.jasna-resume` folder on your own;
 - edit the user's scripts or presets.
 
 **What is normal.**
 
-- The install of Section 9.2 replaces jasna itself and ruff only, with no
-  download of several GB. If torch or tensorrt start being replaced, suspect a
-  missing flag or the wrong venv.
-- After the update, the `jasna` line of `check_setup.py` shows `0.13.1+modi`.
-  The `[INFO] trainer checkpoints` line only says whether mmengine is
-  installed. A setup that had the native block built prints
-  `[WARN] ltx native block`: run Section 6.5 again.
+- The install of Section 9.2 replaces jasna itself only, with no download. If
+  torch or tensorrt start being replaced, suspect a missing flag or the wrong
+  venv.
+- After the update, the `jasna` line of `check_setup.py` shows `0.13.2+modi`.
+  A setup that had the native block built prints `[WARN] ltx native block`.
+  All that was added to the sources is the license notice, so the block keeps
+  working. Running Section 6.5 again clears the warning; ask the user whether
+  to do so.
 - S8 should end within a minute without compiling engines (as seen on Linux;
   the engine names did not change). If a compilation starts, let it finish and
   put it in the report.
-- An LTX job that redraws its windows (`swiftvr-inline`, `swiftvr-distill`,
-  `relayvsr`) prints one line that starts with
-  `Note: --secondary-restoration ... redraws LTX windows`. It says that auto
-  split was turned off for the job; it is not an error.
 - `Saved progress no longer matches the input, settings or app version`
-  appears when progress of `0.13.0+modi` is left. Tell the user and wait for
+  appears when progress of `0.13.1+modi` is left. Tell the user and wait for
   their decision.
 
 **The skill itself.** If the copy of this skill in the user's skills folder
 differs from `scripts\agent_skills\` of the updated checkout (compare
 `SKILL.md` and `scripts\`), ask whether to install it again. The skill of
-`0.13.0+modi` is written on the assumption that Section 5.4 (the mmengine
-patch) always runs.
+`0.13.1+modi` is written on the assumption that the code update is always a
+`git reset --hard`.
 
-**Add to the report:** the commit before the update (what `modi-before-v0131`
-points to), the items of Section 9.3 you passed on, whether the native block
-was built again, and whether engines were compiled.
+**Add to the report:** the commit before the update (note
+`git rev-parse --short HEAD` before Section 9.1), the items of Section 9.3
+you passed on, whether the native block was built again, and whether engines
+were compiled.
+
+### Updating from `0.13.0+modi`
+
+Follow Section 9.6 of the guide. `modi` was rebuilt at `0.13.1+modi`, so the
+code update is a `git reset --hard origin/modi`: get the yes described under
+"The guide's block decides how the code is updated" above first. On top of
+the part above, watch the following. The steps from `0.13.0+modi` were run by
+hand on Windows (2026-12-14, as the update to `0.13.1+modi`), not through
+this skill.
+
+- If they use LTX, pass on the changes of Section 9.6 as well, above all that
+  `--ltx-auto-split` is now on by default, which changes the result of a
+  command that restored with LTX alone, and that `--ltx-previous-models` is
+  gone.
+- If they use RelayVSR, look at the commit of its checkout (Section 9.6 says
+  from which commit on no update is needed). Update the RelayVSR checkout only
+  after a yes.
+- Do not remove mmengine. The guide shows how, but the user decides. If the
+  default restoration model is the 287 MB full file, removing it stops every
+  default run. The `[INFO] trainer checkpoints` line of `check_setup.py` only
+  says whether mmengine is installed.
+- Download (1.3 to 14.7 GB) and convert `kiyo-ltx-v1.2` only when asked.
+- The install adds ruff besides replacing jasna itself.
+- A setup that had the native block built has to run Section 6.5 again (the
+  contents of the sources changed over this span).
+- An LTX job that redraws its windows (`swiftvr-inline`, `swiftvr-distill`,
+  `relayvsr`) prints one line that starts with
+  `Note: --secondary-restoration ... redraws LTX windows`. It says that auto
+  split was turned off for the job; it is not an error.
+- "The commit before the update" in the report is what `modi-before-v0131`
+  points to.
 
 ## Repairing an existing setup
 

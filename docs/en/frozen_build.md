@@ -78,7 +78,7 @@ dist_nuitka\jasna\
 
 ```powershell
 cd dist_nuitka\jasna
-.\jasna.exe --version                 # -> 0.13.1+modi (the script asserts the version of the installed package)
+.\jasna.exe --version                 # -> 0.13.2+modi (the script asserts the version of the installed package)
 .\jasna.exe --input assets\test_clip1_1080p.mp4 --output %TEMP%\out.mkv
 .\jasna.exe --input %TEMP%\out.mkv --output %TEMP%\out2x.mkv --restoration-model-name none --frame-generation 2x   # the default rtx backend needs an RTX 40 series or newer GPU; rife needs --bundle-rife weights
 ```

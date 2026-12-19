@@ -2,11 +2,11 @@
 
 Windows で Jasna のセットアップを行い、**ソースから実行**する手順です。
 
-> **ブランチとベース。** 本ガイドは `0.13.1+modi`（upstream `c00df37b` = v0.13.1 タグ）の手順です。GPU スタックのピンは upstream のものです（版は [5.3 節](#53-jasna-本体のインストール)）。upstream に加えている変更とその理由は [changes_vs_upstream.md](changes_vs_upstream.md) にあります。
+> **ブランチとベース。** 本ガイドは `0.13.2+modi`（upstream `187a28a1` = v0.13.2 タグ）の手順です。GPU スタックのピンは upstream のものです（版は [5.3 節](#53-jasna-本体のインストール)）。upstream に加えている変更とその理由は [changes_vs_upstream.md](changes_vs_upstream.md) にあります。
 >
-> **検証。** `0.13.1+modi` は Linux（2026-12-14）と Windows（2026-12-14、Windows 11、RTX 5060 Ti、ドライバ 621.40。`0.13.0+modi` からの更新）で検証済みです。新しい作業フォルダーでの手順（S2〜S8）と 5.4 節を Windows で実行したのは `0.13.0+modi`（2026-12-06、RTX 5080）までです。検証の内容と過去ベースの記録は[付録 B](#付録-b-本セットアップの履歴)にあります。
+> **検証。** `0.13.2+modi` は Linux（2026-12-20）で検証済みで、Windows では未検証です。Windows で検証済みなのは `0.13.1+modi`（2026-12-14、Windows 11、RTX 5060 Ti、ドライバ 621.40。`0.13.0+modi` からの更新）までです。新しい作業フォルダーでの手順（S2〜S8）と 5.4 節を Windows で実行したのは `0.13.0+modi`（2026-12-06、RTX 5080）までです。検証の内容と過去ベースの記録は[付録 B](#付録-b-本セットアップの履歴)にあります。
 >
-> **`0.13.0+modi` から更新する場合**は [9 節](#9-0130modi-からの更新)だけを読めば足ります。
+> **`0.13.1+modi` から更新する場合**は [9 節](#9-0131modi-からの更新)だけを読めば足ります。
 >
 > **VALI は必須。** Kruk2 氏の VALI フォーク（`python_vali` 4.8.8）を自前でビルドして入れます（5.2 節）。4.8.8 は PyPI に無く、jasna の VALI デコーダはフォークにしかない API を使います。そのため VS Build Tools と CUDA Toolkit が前提になります。
 >
@@ -30,7 +30,7 @@ Windows で Jasna のセットアップを行い、**ソースから実行**す�
 | S2 | リポジトリのクローン（[2 節](#2-リポジトリのクローン)） | 自動 | 1 分 | `git branch --show-current` が `modi` |
 | S3 | Python 3.13 の venv（[3 節](#3-python-仮想環境の作成)） | 自動 | 1 分 | `.venv\Scripts\python.exe --version` が 3.13 系 |
 | S4 | VALI フォーク wheel のビルド（[5.1](#51-ビルド用パッケージの導入)、[5.2](#52-vali-フォーク-wheel-のビルド)） | 自動（ネットワーク要） | 5〜15 分 | `vali\dist\python_vali-4.8.8-*.whl` がある |
-| S5 | jasna 本体のインストール（[5.3](#53-jasna-本体のインストール)） | 自動（約 6 GB をダウンロード） | 5〜15 分 | `.venv\Scripts\python.exe -m jasna --version` が `0.13.1+modi` |
+| S5 | jasna 本体のインストール（[5.3](#53-jasna-本体のインストール)） | 自動（約 6 GB をダウンロード） | 5〜15 分 | `.venv\Scripts\python.exe -m jasna --version` が `0.13.2+modi` |
 | S6 | モデルウェイトの配置（[6 節](#6-モデルウェイトとアセットの配置)） | **人手**（upstream のリリースから取り出す） | 5 分 | `model_weights\` に必須の 2 ファイルがある |
 | S7 | 全体の検査（[7.1](#71-全体の検査)） | 自動 | 10 秒 | `check_setup.py` の終了コードが 0 |
 | S8 | 動作確認の実行（[7.2](#72-動作確認の実行)） | 自動（GPU を使う） | 初回 15〜60 分、2 回目から 1 分以内 | 出力が 300 フレーム |
@@ -119,7 +119,7 @@ if (-not (Test-Path jasna\.git)) { git clone -b modi https://github.com/sh202603
 ```powershell
 $Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
 git -C "$Workspace\jasna" branch --show-current                             # -> modi
-Select-String -Path "$Workspace\jasna\jasna\__init__.py" -Pattern "^__version__"   # -> "0.13.1+modi"
+Select-String -Path "$Workspace\jasna\jasna\__init__.py" -Pattern "^__version__"   # -> "0.13.2+modi"
 ```
 
 > ワークスペースのパスは短い ASCII にします。深いフォルダ（vali の checkout が 150 文字程度）でビルドすると、MSBuild が `error FTK1011` を出して失敗します（T8）。インストールパスに非 ASCII があると jasna は起動を拒否します。
@@ -229,7 +229,7 @@ uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
 ```powershell
 $Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
 Set-Location "$Workspace\jasna"
-.\.venv\Scripts\python.exe -m jasna --version                 # -> 0.13.1+modi
+.\.venv\Scripts\python.exe -m jasna --version                 # -> 0.13.2+modi
 .\.venv\Scripts\python.exe -c "import python_vali as v; print(hasattr(v.PyDecoder, 'DecodeSingleSurfaceAsyncDetailed'))"   # -> True
 ```
 
@@ -427,23 +427,100 @@ upstream 自身のパッケージングツール（同じく Nuitka ベース）
 
 ---
 
-## 9. `0.13.0+modi` からの更新
+## 9. `0.13.1+modi` からの更新
 
-`0.13.0+modi`（upstream v0.13.0 ベース）のセットアップを `0.13.1+modi` に更新する手順です。新規のセットアップには要りません。`0.12.4+modi` 以前から更新する場合は、先に [9.6 節](#96-0124modi-以前から更新する)を読みます。
+`0.13.1+modi`（upstream v0.13.1 ベース）のセットアップを `0.13.2+modi` に更新する手順です。新規のセットアップには要りません。`0.13.0+modi` から更新する場合は [9.6 節](#96-0130modi-から更新する)、`0.12.4+modi` 以前から更新する場合は [9.7 節](#97-0124modi-以前から更新する)を先に読みます。
 
 **更新の前に確かめること:**
 
-- **中断している LTX ジョブは、先に終わらせます。** `0.13.0+modi` が保存した進行状況（`.<出力名>.jasna-resume`）は `0.13.1+modi` では使えず、更新後は最初からのやり直しになります（9.3 節）。
-- **`modi` に自分で加えた変更は、先に退避します。** 9.1 節は `modi` を `origin/modi` に合わせ直すので、自分で積んだコミットと未コミットの変更は作業ツリーから消えます。
-- **作り直すものはありません。** venv は 9.2 節のコマンドでそのまま更新します。VALI の wheel、TensorRT エンジン、モデルウェイト、kukkiri の変換済みフォルダーはそのまま使えます。例外は 6.5 節でビルドした LTX の native block で、これだけはビルドし直します（9.2 節）。
-- **外した機能はありません。** 無くなったオプションは `--ltx-previous-models` だけです。同じコマンドで結果が変わる点は 9.3 節にまとめてあります。更新の前に目を通してください。
-- **エージェントのスキルを入れてある場合**は、9.1 節のあとでスキルも入れ直します。`0.13.0+modi` のときのスキルは、5.4 節（mmengine のパッチ）を必ず実行する前提で書かれています（[README の「Updating an installed copy」](../../scripts/agent_skills/README.md#updating-an-installed-copy)）。
+- **中断している LTX ジョブは、先に終わらせます。** `0.13.1+modi` が保存した進行状況（`.<出力名>.jasna-resume`）は `0.13.2+modi` では使えず、更新後は最初からのやり直しになります（9.3 節）。
+- **作り直すものはありません。** venv は 9.2 節のコマンドでそのまま更新します。VALI の wheel、TensorRT エンジン、モデルウェイト、kukkiri の変換済みフォルダー、RelayVSR と SwiftVR の checkout はそのまま使えます。6.5 節でビルドした LTX の native block もそのまま動きます（`check_setup.py` の警告を消すにはビルドし直します。9.2 節）。
+- **外した機能も、無くなったオプションもありません。** 同じコマンドで結果が変わる点は 9.3 節にまとめてあります。更新の前に目を通してください。
+- **`modi` に自分のコミットを積んでいる場合**は、9.1 節の `git pull --ff-only` が何も変えずに止まります。そのときは `git merge origin/modi` で取り込みます。
+- **エージェントのスキルを入れてある場合**は、9.1 節のあとでスキルも入れ直します。`0.13.1+modi` のときのスキルは、コードの更新が `git reset --hard` になる前提で書かれています（[README の「Updating an installed copy」](../../scripts/agent_skills/README.md#updating-an-installed-copy)）。
 
-AI エージェントに任せる場合は、[0 節の注意](#0-このガイドの使い方)と、`scripts\agent_skills\` にあるスキルの見本（[README](../../scripts/agent_skills/README.md)）を先に見てください。スキルは、この節の順序と、先に人の了承を取る操作（`git reset --hard`、`.venv` の削除、モデルファイルの改名）を扱います。
+AI エージェントに任せる場合は、[0 節の注意](#0-このガイドの使い方)と、`scripts\agent_skills\` にあるスキルの見本（[README](../../scripts/agent_skills/README.md)）を先に見てください。スキルは、この節の順序と、先に人の了承を取る操作（9.6 節の `git reset --hard`、`.venv` の削除、モデルファイルの改名）を扱います。
 
 ### 9.1 コードを更新する
 
-`modi` ブランチは v0.13.1 の上に積み直したので、`git pull` の fast-forward では更新できません。`origin/modi` に合わせ直します。`origin` は 1.1 節で clone したフォーク（`sh202603/jasna`）を指す前提です。`git remote -v` で `origin` が別の場所（upstream など）を指していれば、フォークを指す remote の名前に読み替えます。
+`0.13.2+modi` は、`0.13.1+modi` の上に upstream v0.13.2 を merge したものです。履歴を作り直していないので、fast-forward の `git pull` で更新できます。`origin` は 1.1 節で clone したフォーク（`sh202603/jasna`）を指す前提です。`git remote -v` で `origin` が別の場所（upstream など）を指していれば、フォークを指す remote の名前に読み替えます。
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+git status --short --untracked-files=no      # 自分の変更があれば、ここに出る
+git fetch origin --tags
+git checkout modi
+git pull --ff-only origin modi
+```
+
+**合格の確認:**
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Select-String -Path "$Workspace\jasna\jasna\__init__.py" -Pattern "^__version__"   # -> "0.13.2+modi"
+```
+
+> `git pull --ff-only` が `Not possible to fast-forward` で止まるのは、`modi` に自分のコミットがあるときです。何も変わっていないので、`git merge origin/modi` で取り込むか、自分のコミットを別のブランチに移してからやり直します。未コミットの変更が更新されるファイルに掛かっているときも、git は何も変えずに止まります。`0.13.1+modi` の最後の状態は、タグ `modi-v0131-final` からいつでも取り出せます。
+
+### 9.2 venv を更新する
+
+5.3 節のインストールコマンドをそのまま実行し直します。GPU スタックのピンも、ほかの依存も変わっていません。入れ替わるのは jasna 自身（版数の表示）だけです。
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
+    --find-links "$Workspace\vali\dist" `
+    --extra-index-url https://download.pytorch.org/whl/cu130 `
+    --index-strategy unsafe-best-match `
+    --prerelease=allow
+```
+
+- **VALI の再ビルドは不要**です（フォークのピンは `fc39271` のまま）。
+- **6.5 節で native block をビルドしてあった場合**は、`check_setup.py` が `[WARN] ltx native block` を出します。ソースの各ファイルにライセンスの表記が加わり、ビルドしたときの記録と合わなくなるためです。処理の内容は変わっていないので、block はそのまま読み込まれて動きます。6.5 節をもう一度実行すると警告は消えます。
+- TensorRT エンジンは作り直しになりません（エンジン名は変わっていません）。
+- mmengine は、入っていればそのまま残ります。
+
+### 9.3 コマンドと設定を合わせる
+
+同じコマンドで結果や挙動が変わる点です。全体は [changes_vs_upstream.md の付録 E](changes_vs_upstream.md#付録-e-0131modi-からの変化)にあります。
+
+- **保存済みの LTX の進行状況**（`.<出力名>.jasna-resume`）は引き継がれません。進行状況には保存した版が記録されていて、版が違うと使われないためです。前の版で中断したジョブを同じコマンドで流すと、`Saved progress no longer matches the input, settings or app version` と出ます。端末で実行していれば、保存分を捨てて最初からやり直すかを尋ねられます（GUI も同じ確認を出します）。スクリプトやリダイレクトでの実行はエラーで止まるので、そのフォルダーを消してからやり直します。
+- **LTX の出力は、前の版の出力と画素単位では一致しません。** upstream が、モザイクのトラックが分かれる箇所と合流する箇所を 12 フレームのフェードでつなぐようにし、window のデコードに使う VRAM の上限をメモリ計画から取るようにしました。LTX の出力は、同じ版でも実行ごとにわずかに変わります。kukkiri の重みの 8 構成で、`0.13.1+modi` の出力との差は輝度の PSNR で平均 46.6〜62.3 dB でした。同じ版を 2 回実行したときの差（46〜50 dB）を下回る構成はありません（Linux、RTX 5080）。
+- **BasicVSR++ の出力**は、1 つのモザイクが途中で 2 つに分かれる場面で変わります（upstream の修正で、分かれた後も crop を 1 つに保ちます）。そういう場面の無い素材では変わりません。同梱のテストクリップなどで、LTX を使わない 13 構成の出力は、`0.13.1+modi` の出力と全フレームがビット単位で一致しました（Linux、RTX 5080）。
+- **`--upscale-order before`**: LTX の window のデコードに使える VRAM の上限（メモリ計画の `decode budget`）を、拡大した後のフレームの大きさで計算するようになりました。拡大は LTX が GPU に載る前に終わるので、upscaler は数えません。720×480 を 1620×1080 に拡大するジョブでは、計画が数える video decoder と受け渡し中のフレームが 34 MiB から 173 MiB になり、その分だけ上限が下がります（RTX 5080 16 GB のログの `plan=` は 11,964〜12,256 MiB）。コマンドと処理の順序は変わりません。
+- **新しいオプション**（upstream）: `--scan-interval`（`--scan-output` と組み合わせて、検出を掛ける間隔を秒で指定します）。GUI には、範囲を指定した scan、プリセットごとの出力ファイル名のパターン、LTX のモデル一覧の v1 / v2 の表記が加わりました。`0.13.1+modi` で保存したプリセットはそのまま読み込めます（ファイル名のパターンは空で、これまでどおりキューの設定が使われます）。
+- **kukkiri の重み、RelayVSR と SwiftVR の checkout** は、そのまま使えます。変換のやり直しも checkout の更新も要りません。
+
+### 9.4 確認する
+
+7.1 節（`check_setup.py`）と 7.2 節（テストクリップ）を実行します。更新が済んでいれば、次のようになります。
+
+- **`check_setup.py` の終了コードは 0** で、`jasna` の行が `0.13.2+modi` になります。6.5 節をやり直していなければ `[WARN] ltx native block` が出ます（警告は終了コードを変えません）。
+- **7.2 節は TensorRT エンジンのコンパイルなしで始まり、1 分以内に終わります**（Linux で確認。RTX 5080 で 5 秒）。コンパイルが始まった場合は、止めずに終わるまで待ちます。
+- **LTX を使っている場合**: 更新後の最初の LTX ジョブは、kernel のコンパイルをやり直すので余計にかかる見込みです（Linux の RTX 5080 では、同梱のテストクリップの trial が 47 秒、2 回目からは 20 秒。Windows では未計測です。`0.13.0+modi` から `0.13.1+modi` への更新のときは、RTX 5060 Ti の Windows で 174 秒と 41 秒でした）。
+
+### 9.5 元に戻す
+
+```powershell
+$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
+Set-Location "$Workspace\jasna"
+git checkout modi-v0131-final
+uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
+    --find-links "$Workspace\vali\dist" `
+    --extra-index-url https://download.pytorch.org/whl/cu130 `
+    --index-strategy unsafe-best-match `
+    --prerelease=allow
+```
+
+依存は同じなので、venv はこのコマンドだけで戻ります。6.5 節をやり直していた場合は、戻した側で `[WARN] ltx native block` が出ます（動作は変わりません）。両方の版を使い分けるなら、venv を行き来させず、`git worktree add ..\jasna-0131 modi-v0131-final` で別のディレクトリに取り出して専用の venv を作るほうが安全です。
+
+### 9.6 `0.13.0+modi` から更新する
+
+`0.13.1+modi` で `modi` の履歴を v0.13.1 の上に積み直したので、`0.13.0+modi` の checkout は fast-forward では更新できません。9.1 節の代わりに次のブロックで `origin/modi` に合わせ直し、そのあと 9.2 節と 9.4 節を実行します。
+
+**`modi` に自分で加えた変更は、先に退避します。** このブロックは、自分で積んだコミットと未コミットの変更を作業ツリーから消します。
 
 ```powershell
 $Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
@@ -459,70 +536,31 @@ git reset --hard origin/modi
 
 ```powershell
 $Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
-Select-String -Path "$Workspace\jasna\jasna\__init__.py" -Pattern "^__version__"   # -> "0.13.1+modi"
+Select-String -Path "$Workspace\jasna\jasna\__init__.py" -Pattern "^__version__"   # -> "0.13.2+modi"
 ```
 
 > `git reset --hard` は、`modi` に自分で積んだコミットと未コミットの変更を作業ツリーから消します。必要なものは上の `modi-before-v0131` か別のブランチに残してから実行します。`0.13.0+modi` の最後の状態は、タグ `modi-v0130-final` からいつでも取り出せます。
 
-### 9.2 venv を更新する
+9.3 節の点に加えて、次が変わっています。全体は [changes_vs_upstream.md の付録 D](changes_vs_upstream.md#付録-d-0130modi-からの変化)にあります。
 
-5.3 節のインストールコマンドをそのまま実行し直します。GPU スタックのピンは変わっていません。変わるのは jasna 自身の版数と、`dev` extra に足された `ruff` だけです。
-
-```powershell
-$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
-Set-Location "$Workspace\jasna"
-uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
-    --find-links "$Workspace\vali\dist" `
-    --extra-index-url https://download.pytorch.org/whl/cu130 `
-    --index-strategy unsafe-best-match `
-    --prerelease=allow
-```
-
-- **VALI の再ビルドは不要**です（フォークのピンは `fc39271` のまま）。
+- **venv**: 9.2 節のコマンドで、jasna 自身に加えて `dev` extra の `ruff` が入ります。
 - **mmengine は依存から外れました。** 既存の venv に入っている mmengine は消されず、そのまま残ります。残しておけば、トレーナーが保存した BasicVSR++ の checkpoint を引き続き読めます（5.4 節）。使わないなら `uv pip uninstall --python .venv\Scripts\python.exe mmengine` で消せます。ただし `model_weights/` の既定の復元モデルが 287 MB の full 版なら、消すと既定の実行が止まります。消す前に `check_setup.py` の `restoration model` の行を確認してください（行が出なければ 78 MB の通常版で、消して構いません）。
 - **6.5 節で native block をビルドしてあった場合は、6.5 節をもう一度実行します。** native block のソースが変わったので、古い block は合わなくなっています（`check_setup.py` が `[WARN] ltx native block` を出します）。
-- TensorRT エンジンは作り直しになりません（エンジン名は変わっていません）。
-
-### 9.3 コマンドと設定を合わせる
-
-同じコマンドで結果や挙動が変わる点です。全体は [changes_vs_upstream.md の付録 D](changes_vs_upstream.md#付録-d-0130modi-からの変化)にあります。
-
 - **`--ltx-auto-split` が既定で有効になりました**（upstream の変更。高さがフレームの 9% 未満のモザイクは BasicVSR++ が復元します）。LTX だけで復元していたコマンドは、`--ltx-auto-split 0` を付けると以前と同じ経路になります。GUI では「大きなモザイクだけ LTX」の設定で、新しい既定は有効です。`0.13.0+modi` で保存したプリセットは、保存したときの値のまま読み込まれます。
 - **LTX window の描き直し**（LTX モデル + `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr`）は auto split と併用できません。`--ltx-auto-split` を書かなければ自動で切られ、その旨が 1 行出ます。0 以外を明示するとエラーです。以前のコマンドはそのまま動きます。
 - **`--ltx-previous-models` は無くなりました。** 代わりにモデル名 `--restoration-model-name ltx-v1`（2-step）か `ltx-4step-v1`（4-step）を使います。`alpha1` の名前のままの kukkiri のフォルダーは、改名するか `ltx-v1` で読みます（[ltx_kukkiri.md](ltx_kukkiri.md#0124modi-で変換したフォルダーを使う)）。
-- **保存済みの LTX の進行状況**（`.<出力名>.jasna-resume`）は引き継がれません。`0.13.0+modi` で中断したジョブを同じコマンドで流すと、`Saved progress no longer matches the input, settings or app version` と出ます。端末で実行していれば、保存分を捨てて最初からやり直すかを尋ねられます（GUI も同じ確認を出します）。スクリプトやリダイレクトでの実行はエラーで止まるので、そのフォルダーを消してからやり直します。中断中のジョブは、更新の前に終わらせておくと無駄がありません。
 - **スクリプトから実行している場合**は、次の 2 点も変わります。`--restoration-model-name none` だけの実行は、エラーで終わらず動画を再エンコードします。LTX のジョブに既定以外の `--temporal-overlap` を付けると、効果が無いという警告が出ます（実行は続きます）。
 - **kukkiri の重み**: 変換済みのフォルダー（`alpha2` の名前のもの）は、変換し直さずに使えます。kukkiri が勧めている新しい `kiyo-ltx-v1.2` を使う場合だけ、足りないファイルを追加で取得して（v1 だけがあれば 2 ファイルで計 14.7 GB、v1.1 の元の重みがあれば LoRA の 1.3 GB だけ）、`--kiyo v1.2` で別のフォルダーへ変換します（[ltx_kukkiri.md](ltx_kukkiri.md)）。変換済みのほかのフォルダーは残しておけます。
 - **RelayVSR を使う場合**: RelayVSR の checkout が `d21ecae`（2026-12-06）以降なら、更新は要りません（先端の `3decc41` に上げても出力は同じです）。それより古い checkout は `git pull` で更新します（[worker_upscale.md](worker_upscale.md)）。
+- **`check_setup.py`**: `[INFO] trainer checkpoints` の行は、mmengine が残っているかどうかを示します。
 
-### 9.4 確認する
+`0.13.0+modi` に戻すときは、9.5 節のコマンドのタグを `modi-v0130-final` に替えます。mmengine を消していた場合は、このコマンドで入り直します。`0.13.0+modi` は mmengine にパッチを当てて使うので、タグ `modi-v0130-final` の本ガイドの 5.4 節を実行します。native block をビルドしてあった場合は 6.5 節も実行し直します。両方の版を使い分けるなら、venv を行き来させず、`git worktree add ..\jasna-0130 modi-v0130-final` で別のディレクトリに取り出して専用の venv を作るほうが安全です。
 
-7.1 節（`check_setup.py`）と 7.2 節（テストクリップ）を実行します。更新が済んでいれば、次のようになります。
-
-- **`check_setup.py` の終了コードは 0** で、`jasna` の行が `0.13.1+modi` になります。`[INFO] trainer checkpoints` の行は、mmengine が残っているかどうかを示します。6.5 節をやり直していなければ `[WARN] ltx native block` が出ます。
-- **7.2 節は TensorRT エンジンのコンパイルなしで始まり、1 分以内に終わります**（Linux と Windows で確認。RTX 5060 Ti の Windows で 36 秒）。コンパイルが始まった場合は、止めずに終わるまで待ちます。
-- **LTX を使っている場合**は、ふだんのコマンドを 1 本実行して、9.3 節の変化（auto split の既定、window の描き直しのときの 1 行）がログのとおりかを確かめます。更新後の最初の LTX ジョブは、torch.compile のキャッシュを作り直すので数分余計にかかります（RTX 5060 Ti の Windows で、同梱のテストクリップの trial が 174 秒、2 回目からは 41 秒。素材の大きさが変わると、その大きさの最初の 1 本でも同じことが起きます）。
-
-### 9.5 元に戻す
-
-```powershell
-$Workspace = if ($env:WORKSPACE) { $env:WORKSPACE } else { "C:\jasna-dev" }
-Set-Location "$Workspace\jasna"
-git checkout modi-v0130-final
-uv pip install --python .venv\Scripts\python.exe -e ".[dev,nvidia]" `
-    --find-links "$Workspace\vali\dist" `
-    --extra-index-url https://download.pytorch.org/whl/cu130 `
-    --index-strategy unsafe-best-match `
-    --prerelease=allow
-```
-
-mmengine を消していた場合は、このコマンドで入り直します。`0.13.0+modi` は mmengine にパッチを当てて使うので、タグ `modi-v0130-final` の本ガイドの 5.4 節を実行します。native block をビルドしてあった場合は 6.5 節も実行し直します。両方の版を使い分けるなら、venv を行き来させず、`git worktree add ..\jasna-0130 modi-v0130-final` で別のディレクトリに取り出して専用の venv を作るほうが安全です。
-
-### 9.6 `0.12.4+modi` 以前から更新する
+### 9.7 `0.12.4+modi` 以前から更新する
 
 `0.13.0+modi` で fork の機能を統廃合したので（SeedVR2、FlashVSR、SwiftVR のオフライン 3 段、`--ltx-crop-vsr`、torchcodec バックエンド、`--fp8-recon`、TensorRT-RTX フレーバー、A/B モデル比較、`jasna-postprocess` を外した）、先に [changes_vs_upstream.md の付録 C](changes_vs_upstream.md#付録-c-0124modi-からの統廃合)で、使っている機能が残っているかを確かめます。外した機能が必要なら更新せず、タグ `modi-v0124-final` にとどまります（[C.4](changes_vs_upstream.md#c4-0124modi-にとどまる)）。
 
-更新するなら、9.1〜9.4 節に加えて次を行います。
+更新するなら、9.6 節の手順（そこから 9.2 節と 9.4 節へ進みます）に加えて次を行います。
 
 - **`nvidia-rtx` extra で作った venv（TensorRT-RTX フレーバー）は使えません。** 3 節から作り直します（`.venv` を消す）。それ以外の venv は 9.2 節のコマンドで `av`（18.1.0 → 18.1.1）と `opencv-python`（4.13 → 5.1 系）が入れ替わります。`torchcodec` や `nvidia-cudnn-frontend` が残っていても害はありません。
 - `.venv\Scripts\jasna-postprocess.exe` が残っていたら消します（動きません）。
@@ -610,6 +648,7 @@ BasicVSR++ の読み込みで `holds more than tensors ... loading it without th
 
 ベースごとのソース実行手順の変化と、本ガイドを Windows で検証した時点（新しい順）。不要になった手順は要約だけを残し、全文は本ファイルの git 履歴にあります。古い項目には、`0.13.0+modi` で外した機能（torchcodec、FP8、FlashVSR、SeedVR2、`--ltx-crop-vsr`、TensorRT-RTX、`jasna-postprocess`、`jasna-framegen`）の名前と、当時の付録 A.2（torchcodec 向けの DLL 検索パス。今は無い）への参照が出てきます。
 
+- **v0.13.2 ベース（2026-12-20。Windows は未検証）**: ピンの変更なし、VALI の再ビルドなし（`fc39271`）、エンジンの再コンパイルなし（Linux での確認）。セットアップの手順に変更はない。9 節を `0.13.1+modi` からの更新手順に書き換えた。このベースでは履歴を作り直していないので、コードの更新は `git pull --ff-only` になる。`0.13.0+modi` からの更新は 9.6 節、それより前からの更新は 9.7 節に移した。LTX の native block のソースにライセンスのヘッダーが加わったので、6.5 節で事前にビルドしていた環境では、更新後に `scripts\check_setup.py` が `[WARN] ltx native block` を出す見込みである（block はそのまま動き、6.5 節をやり直すと警告は消える）。Linux での確認の内容は [building_linux.md の付録 B](building_linux.md#付録-b-本セットアップの履歴)。Windows での 9 節の実行、テスト、CLI の確認は、このベースではまだ行っていない。
 - **v0.13.1 ベース（2026-12-14 検証: Linux、および Windows 11、RTX 5060 Ti 16 GB、ドライバ 621.40、Python 3.13.9、CUDA 13.2、VS 2022 Build Tools）**: ピンの変更なし、VALI の再ビルドなし（`fc39271`）、エンジンの再コンパイルなし（Linux での確認）。upstream が mmengine を依存から外して同梱パッチを削除したので、5.4 節（mmengine のパッチ）をオプションの手順（学習器が保存した checkpoint を読む人だけ、素の `mmengine==0.10.7`）に変え、S1 の表から GNU patch を外した。`dev` extra に ruff が加わった。9 節は `0.13.0+modi` からの更新手順に書き換えた。`scripts\check_setup.py` は mmengine のパッチを検査しなくなり、既定の復元モデルが学習器の保存した形式（287 MB の full 版）で mmengine が無い場合だけ FAIL にする。6 節の表の「full 版も読めます」は、mmengine が要るという記述に直した。`scripts\build_ltx_native.py` は upstream に取り込まれ、Visual Studio 2026 を避ける処理が加わった（6.5 節）。Linux での確認の内容は [building_linux.md の付録 B](building_linux.md#付録-b-本セットアップの履歴)。**Windows の更新（9 節）**: `0.13.0+modi`（`9f895f0b`）の環境で 9.1〜9.4 節を実行。9.1 節はこの機械の `origin` が upstream を指していたので、フォークを指す remote の名前に読み替えた（この読み替えの注記を 9.1 節に足した）。ほかのブロックは書いてあるとおりに通った。`uv pip install` が入れ替えたのは jasna 自身と ruff 0.17.7 だけで、VALI のビルドは走らず、mmengine 0.10.7 は残った。`check_setup.py` は更新直後に `[WARN] ltx native block` を出し、6.5 節をやり直すと 0 failed、0 warning になった。`build_ltx_native.py` は通常のシェルから 67 秒で exit 0、VS 2022 Build Tools の `vcvars64.bat` を選んだ。既定の復元モデルは 287 MB の full 版で、mmengine が残っているので `[INFO] restoration model ... loads because mmengine is installed` が出る。7.2 節は 36 秒、300 フレーム、VALI 経路で、エンジンの再コンパイルはなかった。更新後の最初の LTX ジョブだけ torch.compile のキャッシュを作り直して長くなる（9.4 節に注記を足した）。**テスト**（GUI テスト込み、`PYTHONUTF8=1`）: modi は 10 failed / 6939 passed / 186 skipped、素の v0.13.1（同じ venv）は 12 failed / 6386 passed / 57 errors。modi だけの失敗は 2 件で、1 件は GUI の表示の既知の差。もう 1 件は v0.13.1 の新しいテスト（`test_gui_update_check.py` の、アプリ内更新が入らなかったことを次の起動で知らせるテスト）で、フォークの版数 `0.13.1+modi` が更新の記録の版数の形式に合わないために落ちた。フォークはアプリ内更新に到達しないので、テストの中だけ版数をリリースの形式にした。v0.13.0 ベースで既知の差に加えた `test_ltx_vae.py` の 1 件は、今回は通った。素の v0.13.1 だけの失敗は `test_ltx_native_gpu.py` の 57 件（その checkout には 6.5 節の block が無く、PATH に `cl` も無い）と、full 版の復元モデルを weights-only で読めない 4 件。CLI、LTX、kukkiri、GUI の確認は [changes_vs_upstream.md の付録 B](changes_vs_upstream.md#v0131-ベース2026-12-14-取り込み)。新しい作業フォルダーでの S2〜S8 と 5.4 節は、Windows ではこのベースで実行していない。
 - **v0.13.0 ベース（2026-12-06 検証: Windows 11、RTX 5080 16 GB、ドライバ 621.40、Python 3.13.9 と 3.13.12、CUDA 13.2）**: ピンの変更は `av` 18.1.0 → 18.1.1（18.1.0 は PyPI で取り下げ）と `opencv-python` 4.13 → 5.1 系の 2 つ。ネイティブコードの変更なし、VALI の再ビルドなし（`fc39271`）。同梱の mmengine パッチは upstream のものと同じになった（既存の venv は当て直し不要）。このベースで fork の機能を統廃合し（[changes_vs_upstream.md の付録 C](changes_vs_upstream.md#付録-c-0124modi-からの統廃合)）、本ガイドから FlashVSR と SeedVR2 の節、torchcodec、FP8、TensorRT-RTX フレーバーの記述、付録 A.2 を外した。ガイドの構成も変えた: 手順を S1〜S8 に番号付けして各手順に「合格の確認」を置き、コードブロックを単独で実行できる形にそろえ、全体の検査 `scripts\check_setup.py`（7.1 節）と `0.12.4+modi` からの更新手順（9 節）を足した。オプションの節は 6.1〜6.4 に振り直した。書き直した箇所（venv を activate せず `uv pip --python .venv\Scripts\python.exe` と `.venv\Scripts\python.exe` を明示する形、5.2 節の bat を PowerShell から書き出して `cmd /c` で実行する形、各手順の存在確認による再実行の抑止、9.4 節の改名コマンド）は、Windows でコードブロックを 1 文字も変えずに実行して通った。**更新（9 節）**: `0.12.4+modi` の環境（`810d8f4b`）で 9.2〜9.4 節を実行。`uv pip install` が入れ替えたのは `av`、`opencv-python`、jasna 自身の 3 つだけで、VALI のビルドは走らず、mmengine パッチは当たったまま、TensorRT エンジンの再コンパイルもなかった。`check_setup.py` は改名前の kukkiri のフォルダーを WARN で報告し、終了コードは 0。**新規のセットアップ（S2〜S8）**: 新しい作業フォルダーで、ガイドのブロックを取り出したファイルを PowerShell 7 で 1 つずつ実行（`scripts\agent_skills\` のスキルの見本に従った）。uv の managed Python は 3.13.12、VALI wheel のビルドは約 100 秒、素の mmengine 0.10.7 に 5.4 節の条件付きの適用が効き（`Hunk #2 succeeded at 34`）、`check_setup.py` は 12 項目で exit 0、7.2 節は 300 フレームを VALI 経路で出力した。エンジンの初回コンパイルは約 4 分だった（RTX 5080。検出 1 個と BasicVSR++ のサブエンジン 6 個）。5.3 節は uv のキャッシュが効いたので、約 6 GB のダウンロードは確かめていない。この機械の PATH の FFmpeg は gyan.dev の full build で、1.1 節の確認の表示は `ffprobe version 8.1-full_build-www.gyan.dev` になる。**テスト**（GUI テスト込み、`--timeout 1800`）: modi は 35 failed / 4889 passed / 47 errors、素の v0.13.0 は 34 failed / 4458 passed / 47 errors。失敗集合は upstream 80 件、modi 81 件で、modi だけの失敗は 2 件。1 件は GUI の表示の既知の差（`test_gui_settings_sections.py::test_the_gpus_detection_batch_size_does_not_mark_the_preset_modified`）。もう 1 件は `test_ltx_vae.py::test_releasing_the_cache_between_stages_lowers_the_reserved_peak` で、予約済み VRAM のピークを比べるテストが Windows の modi の全体実行でだけ同じ値になって失敗する（2 回中 2 回。単独、ファイル単位、upstream の全体実行では通る。原因は未特定。実行順に依存するテスト側の差として、既知の差に加えた）。両側に共通の失敗のうち 46 件は `test_ltx_native_gpu.py` で、PATH に `cl` が無いためである（6.5 節の block があれば通る。次の項目）。upstream だけの失敗が 1 件あり（Lada の復元モデルを weights-only で読めない）、modi では通る。CLI の確認、GUI、出力の目視の結果は [changes_vs_upstream.md の付録 B](changes_vs_upstream.md#v0130-ベース2026-12-06-取り込み)。Linux の検証は [building_linux.md](building_linux.md) の付録 B。
 - **v0.13.0 ベースへの追加: 6.5 節と T16（2026-12-06 検証: Windows 11、RTX 5060 Ti 16 GB、ドライバ 621.40、torch 2.12.1+cu130、CUDA 13.2、VS 2022 Build Tools）**: 上の項目とは別の機械での確認である。`cl` が PATH に無い通常のシェルから `scripts\build_ltx_native.py` を実行し、68 秒で exit 0。`--status` はビルド前が `absent`（exit 1）、ビルド後が `current`（exit 0）。`check_setup.py` は 14 項目で 0 failed、`[PASS] ltx native block`。以後、通常のシェルからの LTX の実行（kukkiri の 2-step NVFP4、`--ltx-fast`）のログに `LTX native blocks off` は出ない。**変更前の失敗**: `cl` が無い torch.compile の経路で、カットの多い 1080p25 の 60 秒（14 カット、58 トラック）が `FailOnRecompileLimitHit` で止まった（2 回中 2 回）。**変更後**: 同じ素材が、prebuilt の native block でも、`JASNA_LTX_NATIVE=0`（上限 256）でも 2 回中 2 回完走した。LTX の時間（各 2 回目）は、同梱のテストクリップで native 41.4 s、torch.compile 68.0 s、60 秒の素材で native 176.3 s、torch.compile 221.3 s。出力の目視と画質の比較はしていない。**テスト**（GUI テスト込み、`--timeout 1800 --continue-on-collection-errors`、block をビルドした後）: 34 failed / 4959 passed / 収集エラー 1 件。`test_ltx_native_gpu.py` は 46 件とも通った。収集エラーは `test_ltx_storage_cleanup.py`（`jasna.protection` が無い）。残る 34 件は今回の変更が触れていないテストファイルにあり（`test_deinterlace.py` 20 件、GUI 6 件ほか）、件数は上の項目の失敗集合 81 件から 46 件を引いた数と合う。テスト名ごとの突き合わせはしていない。上の項目の `test_ltx_vae.py` の 1 件は、この機械では通った。768 px のキャンバスと STG を使うモデルでは、上限 256 を実測していない。

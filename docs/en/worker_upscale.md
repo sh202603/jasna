@@ -362,6 +362,58 @@ Between the output of `--upscale-order before` and the prototype's the PSNR is 5
 the four clips (LTX output varies slightly from run to run, so the two are not equal pixel for
 pixel).
 
+### Measured at `0.13.2+modi`
+
+Linux, RTX 5080 16 GB, 2026-12-20, the configuration of the table above.
+
+Since `0.13.2+modi` the VRAM limit for decoding LTX windows (the memory plan's `decode budget`)
+comes from a plan made for the frame size after the upscale. The upscale has ended before LTX is
+on the GPU, so the plan counts no upscaler. In a job that upscales 720x480 to 1620x1080, the video
+decoder and the frames in flight the plan counts go from 34 MiB to 173 MiB. `plan=` in the
+`memory decision decode budget` lines of the log was 11,964 to 12,256 MiB in the `before` runs and
+12,640 MiB with the same LTX configuration without an upscale. A `before` job does not print the
+memory plan lines of the job start (`memory plan ...`).
+
+| Clip | Wall clock, `before` | of which upscale | of which LTX | Whole-GPU peak | PSNR against the output of `0.13.1+modi` |
+|---|---|---|---|---|---|
+| 720x480, 890 frames | 73.2 s | 35.2 s | 34.7 s | 13.84 GiB | 53.6 dB, 56.1 dB (two runs) |
+| 852x480, 767 frames | 69.7 s | 36.4 s | 30.1 s | 13.63 GiB | 56.2 dB, 58.4 dB (two runs) |
+| 1280x720, 662 frames | 107.7 s | 59.1 s | 45.1 s | 13.94 GiB | 54.7 dB |
+| 640x480, 11,641 frames | 650.9 s | 316.4 s | 313.5 s | 14.32 GiB | 54.8 dB |
+
+`after` on the 720x480 clip took 72.2 s (68.1 s in the LTX stage). The lower two rows were
+measured once, right after the test suite.
+
+The wall clock is 5 to 33 s longer than in the table of 2026-12-19. The 852x480 clip, run the
+same day under the same conditions with `0.13.1+modi` too, took 71.4 s (upscale 37.9 s, LTX
+30.2 s), about the same as the 69.7 s of `0.13.2+modi`; the other three clips were not measured
+again with `0.13.1+modi`. That day the worker took 6.6 to 9.0 s to load its weights (2.5 s on 2026-12-19), while
+the time it spends on the 767 frames was 26.6 s (`0.13.1+modi`) and 27.3 s (`0.13.2+modi`),
+against 26.4 s on 2026-12-19. Two runs of `0.13.1+modi` (2026-12-19 and 2026-12-20) differ by a
+PSNR of 55.8 dB, the same level as the last column.
+
+For the 1280x720 clip the LTX plan now has 9 tracks and 16 windows (8 tracks and 15 windows with
+`0.13.1+modi`).
+
+For all four clips the number of video packets equals the input's. The video timestamps differ
+from the input's by 0.0 ms on three clips and by the same 33 ms in every frame of the 640x480
+clip, as they do with `0.13.1+modi`. The number of audio packets of the 640x480 clip (12,137)
+equals the input's.
+
+A 1920x1080 clip with audio (899 frames) was also run once with an upscale to a height of 1440.
+The worker kept the K/V cache in host memory, and the wall clock was 215 s (upscale 170.1 s, LTX
+39.3 s). The output has 899 frames of 2560x1440 and the input's number of audio packets (1,454).
+The audio of this clip starts 1.046 s before the video, and the `.mkv` output moves both streams
+back by the same amount so that the audio starts at 0 s. Relative to the start of the audio, the
+video timestamps equal the input's within 0.5 ms, and they equal those of the default
+configuration without an upscale.
+
+The job was interrupted with SIGINT once during the upscale and once during LTX, and resumed (the
+720x480 clip). After the first interruption only the unfinished intermediate file was left, and
+the second run did the upscale again from the start (35.5 s). The third run printed
+`Reusing the upscaled video saved for this job (890 frames)`, skipped the upscale, wrote 890
+frames and removed the saved work.
+
 ### The intermediate file
 
 - **Format.** HEVC (`cq=16` with NVENC). Its bitrate ceiling does not follow the bitrate of the

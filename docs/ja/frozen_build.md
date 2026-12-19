@@ -121,7 +121,7 @@ dist_nuitka\jasna\
 
 ```powershell
 cd dist_nuitka\jasna
-.\jasna.exe --version                 # -> 0.13.1+modi（スクリプトがインストール済みパッケージの版と照合する）
+.\jasna.exe --version                 # -> 0.13.2+modi（スクリプトがインストール済みパッケージの版と照合する）
 .\jasna.exe --input assets\test_clip1_1080p.mp4 --output %TEMP%\out.mkv
 .\jasna.exe --input %TEMP%\out.mkv --output %TEMP%\out2x.mkv --restoration-model-name none --frame-generation 2x   # 既定の rtx は RTX 40 シリーズ以降。rife には --bundle-rife の重みが必要
 ```

@@ -1,14 +1,14 @@
-# 変更点サマリ: `modi`（`0.13.1+modi`）vs upstream
+# 変更点サマリ: `modi`（`0.13.2+modi`）vs upstream
 
 このブランチが upstream [Kruk2/jasna](https://github.com/Kruk2/jasna) に対して加えている変更を、「いつ追加したか」ではなく「**今、何が違うか**」で整理したものです。
 
 - ブランチ: `modi`（fork `https://github.com/sh202603/jasna.git`）
-- バージョン: `0.13.1+modi`。upstream `c00df37b`（`v0.13.1` タグ）がベース
+- バージョン: `0.13.2+modi`。upstream `187a28a1`（`v0.13.2` タグ）がベース
 - リベース方針: **重複する機能は upstream 優先。** upstream が自前で実装した項目はブランチから外し、本文ではなく[付録 A](#付録-a-upstream-に吸収されたまたは-drop-した変更)に記載します。
 
-> **`0.13.0+modi` から更新する方へ。** フォークの機能は外していません。同じコマンドでも変わる点は、LTX の `--ltx-auto-split` が既定で有効になったこと、`--ltx-previous-models` がモデル名 `ltx-v1` / `ltx-4step-v1` に置き換わったこと、mmengine を入れなくなったことです。
-> 一覧は[付録 D](#付録-d-0130modi-からの変化)、更新の手順はビルドガイドの「`0.13.0+modi` からの更新」（[Linux](building_linux.md#9-0130modi-からの更新)、[Windows](building_windows.md#9-0130modi-からの更新)）にあります。
-> `0.12.4+modi` 以前から更新する場合は、先に[付録 C](#付録-c-0124modi-からの統廃合)を読んでください（`0.13.0+modi` で外した機能の一覧と、旧版にとどまる方法）。
+> **`0.13.1+modi` から更新する方へ。** フォークの機能もオプションも外していません。履歴を作り直していないので、`git pull` の fast-forward で更新できます。同じコマンドでも変わる点は、LTX の出力（トラックが分かれる箇所と合流する箇所にフェードが入る）と、`0.13.1+modi` が保存した LTX の進行状況を再開できないことです。
+> 一覧は[付録 E](#付録-e-0131modi-からの変化)、更新の手順はビルドガイドの「`0.13.1+modi` からの更新」（[Linux](building_linux.md#9-0131modi-からの更新)、[Windows](building_windows.md#9-0131modi-からの更新)）にあります。
+> `0.13.0+modi` から更新する場合は[付録 D](#付録-d-0130modi-からの変化)も読んでください。`0.12.4+modi` 以前から更新する場合は、先に[付録 C](#付録-c-0124modi-からの統廃合)を読んでください（`0.13.0+modi` で外した機能の一覧と、旧版にとどまる方法）。
 
 本書の読み方:
 
@@ -26,7 +26,8 @@
 | [付録 A](#付録-a-upstream-に吸収されたまたは-drop-した変更) | upstream に吸収された、または drop した旧 modi 変更 |
 | [付録 B](#付録-b-リベース履歴) | 各リベースで取り込んだ upstream の変更と fork 側の適合（新しい順） |
 | [付録 C](#付録-c-0124modi-からの統廃合) | `0.13.0+modi` で外した機能、旧コマンドとの対応、既定の動作の変化、旧版にとどまる方法 |
-| [付録 D](#付録-d-0130modi-からの変化) | `0.13.1+modi` に更新すると変わる点 |
+| [付録 D](#付録-d-0130modi-からの変化) | `0.13.0+modi` から `0.13.1+modi` で変わった点 |
+| [付録 E](#付録-e-0131modi-からの変化) | `0.13.1+modi` から `0.13.2+modi` に更新すると変わる点 |
 
 各機能には設計・計測・検証記録を載せた専用ドキュメントがあります。本書は「何か・どう有効にするか・何を拒否するか・現状」を述べ、数値は要点だけに絞っています。
 
@@ -42,7 +43,7 @@
 ## 2. 機能一覧
 
 「検証済み」は、その OS の実機で e2e（入力から出力まで）走らせたことを指します（Linux: RTX 5080 16 GB、Windows 11: RTX 5060 Ti 16 GB または RTX 5080 16 GB）。
-状態の列は、最後に検証したベースを書いています。`v0.13.1` ベースでの検証（Linux と Windows、2026-12-14）は[付録 B](#付録-b-リベース履歴)の先頭にあります。
+状態の列は、最後に検証したベースを書いています。`v0.13.2` ベースでの検証（Linux、2026-12-20。Windows は未検証）は[付録 B](#付録-b-リベース履歴)の先頭に、`v0.13.1` ベースでの検証（Linux と Windows、2026-12-14）はその次にあります。
 
 | 領域 | 機能 | 切り替え | 状態 | 詳細 |
 | --- | --- | --- | --- | --- |
@@ -254,18 +255,19 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 
 ## 7. ビルド・依存・パッケージング
 
-- **`pyproject.toml` の差分はバージョン文字列だけです**（`0.13.1+modi`）。依存、extra、console script は upstream v0.13.1 と同じです。v0.13.1 で upstream は mmengine を依存から外し、dev extra に ruff を足しました。GPU スタックのピンは v0.13.0 から変わっていません（torch 2.12.1+cu130 / torchvision 0.27.1 / torch-tensorrt 2.12.0 / tensorrt 10.16.1.11 / nvidia-vfx 0.2.0.0 / comfy-kitchen 0.2.38 / `av==18.1.1` / `opencv-python` 5.1 系 / `python_vali==4.8.8`）。`0.12.4+modi` にあった `nvidia-rtx` extra、`jasna-postprocess` の console script、FP8 バックエンド用の `nvidia-cudnn-frontend` / `triton-windows`、optional の `torchcodec` は `0.13.0+modi` で外しました。
-- **VALI フォーク wheel**: `python_vali` 4.8.8 は PyPI に無く、jasna の VALI デコーダはフォークにしかない `DecodeSingleSurfaceAsyncDetailed` を使います。そのため両 OS のビルドガイドとも、先に Kruk2 氏の VALI フォーク wheel をビルドし、`--find-links` でインストールに渡します。v0.13.1 でもフォークのピンは `fc39271` のままで、`0.12.4+modi` 以降でビルドした wheel をそのまま使えます。
+- **`pyproject.toml` の差分はバージョン文字列だけです**（`0.13.2+modi`）。依存、extra、console script は upstream v0.13.2 と同じです（v0.13.2 が v0.13.1 から変えたのも版数の行だけです）。v0.13.1 で upstream は mmengine を依存から外し、dev extra に ruff を足しました。GPU スタックのピンは v0.13.0 から変わっていません（torch 2.12.1+cu130 / torchvision 0.27.1 / torch-tensorrt 2.12.0 / tensorrt 10.16.1.11 / nvidia-vfx 0.2.0.0 / comfy-kitchen 0.2.38 / `av==18.1.1` / `opencv-python` 5.1 系 / `python_vali==4.8.8`）。`0.12.4+modi` にあった `nvidia-rtx` extra、`jasna-postprocess` の console script、FP8 バックエンド用の `nvidia-cudnn-frontend` / `triton-windows`、optional の `torchcodec` は `0.13.0+modi` で外しました。
+- **VALI フォーク wheel**: `python_vali` 4.8.8 は PyPI に無く、jasna の VALI デコーダはフォークにしかない `DecodeSingleSurfaceAsyncDetailed` を使います。そのため両 OS のビルドガイドとも、先に Kruk2 氏の VALI フォーク wheel をビルドし、`--find-links` でインストールに渡します。v0.13.2 でもフォークのピンは `fc39271` のままで、`0.12.4+modi` 以降でビルドした wheel をそのまま使えます。
 - **`model_weights/` の自動解決**（`jasna/model_weights_resolver.py`）: 環境変数 `JASNA_MODEL_WEIGHTS_DIR`、パッケージ親フォールバック、ロギング。upstream の `engine_paths.model_weights_dir()` の呼び出し箇所もここを通ります。
 - **mmengine と同梱パッチ**: upstream は v0.13.1 で mmengine を依存から外し、`patches/fix_loading_mmengine_weights_on_torch26_and_higher.diff` も削除しました。このフォークも同じで、ビルドガイドからパッチを当てる手順を外しました。mmengine が要るのは、トレーナーが保存した BasicVSR++ の checkpoint を読むときだけです（[6](#6-このブランチで保持しているバグ修正)。ビルドガイド 5.4 節のオプション手順）。`0.13.0+modi` の venv に入っている mmengine は、残っていても動作に影響しません。
 - **スクリプト**: `scripts/build_nuitka.py`（フォーク独自の Windows 向け Nuitka バンドル。RIFE 重みは `--bundle-rife` 指定時のみ同梱、worker スクリプトは実ファイルとして複製。[frozen_build.md](frozen_build.md)）、`scripts/make_rife_torchscript.py`、`scripts/ltx_lora_training/`、`scripts/check_setup.py`（ソースからのセットアップ全体の検査。ビルドガイド 7.1 節）、[`scripts/agent_skills/`](../../scripts/agent_skills/README.md)（Windows のビルドガイドを AI エージェントに実行させるスキルの見本。英語版と日本語版。リポジトリからは読み込まれず、使う人が自分のスキル置き場へコピーする。Windows では未実行）。
-- **LTX の native block の事前ビルド**（`scripts/build_ltx_native.py`）: `0.13.0+modi` でこのフォークが足したスクリプトを、upstream が v0.13.1 で取り込みました（`207b6a99`。Visual Studio 2026 を避ける処理が加わっています）。このフォークの差分は無くなりました（[付録 A](#付録-a-upstream-に吸収されたまたは-drop-した変更)）。`scripts/check_setup.py` が、block がソース、torch、GPU に合わなくなると警告する点はフォークのままです。v0.13.1 は native block のソースを変えたので、`0.13.0+modi` で事前ビルドした block は作り直します（[building_windows.md の 6.5 節](building_windows.md#65-オプション-ltx-の-native-block-を先にビルドする)）。
+- **LTX の native block の事前ビルド**（`scripts/build_ltx_native.py`）: `0.13.0+modi` でこのフォークが足したスクリプトを、upstream が v0.13.1 で取り込みました（`207b6a99`。Visual Studio 2026 を避ける処理が加わっています）。このフォークの差分は無くなりました（[付録 A](#付録-a-upstream-に吸収されたまたは-drop-した変更)）。`scripts/check_setup.py` が、block がソース、torch、GPU に合わなくなると警告する点はフォークのままです。v0.13.1 は native block のソースを変えたので、`0.13.0+modi` で事前ビルドした block は作り直します（[building_windows.md の 6.5 節](building_windows.md#65-オプション-ltx-の-native-block-を先にビルドする)）。v0.13.2 がソースに加えたのはライセンスのヘッダーだけですが、検査はファイルの内容で照合するので、`0.13.1+modi` で事前ビルドした block にも警告が出ます。6.5 節をやり直すと消えます。
 - **upstream のアプリ内更新との関係**: upstream は v0.13.0 でアプリ内更新（`jasna --update`、GUI の更新案内、`jasna/updater.py`）を入れました。更新ファイルは upstream のリリースの版と完全一致で照合されるので、`+modi` の版には適用されません。このフォークでは `jasna --update` は「fork のビルドなので git で更新する」という案内を出して終了し、CLI の新版通知も出しません（`update_check.is_fork_build`）。更新は git とビルドガイドの手順で行います。
-- **ビルドガイド**: [building_linux.md](building_linux.md) と [building_windows.md](building_windows.md)。`0.13.0+modi` で両ガイドを作り直しました。各手順を「実行するコマンド」と「合格の確認」の組にし、冒頭に手順の一覧と所要時間を置き、対話が要る箇所（管理者権限のインストーラ、ライセンスの同意、ダウンロードの認証）を印で区別しています。人が上から順に読んでも、AI エージェントに手順ごとに実行と確認をさせても進められる構成です。`0.13.1+modi` では、5.4 節（mmengine のパッチ）をオプションの手順（トレーナーの checkpoint を読む人だけが mmengine を入れる）に替え、9 節を「`0.13.0+modi` からの更新」に書き換えました（`0.12.4+modi` 以前からの更新は 9.6 節）。各ガイドはベースごとの検証を付録 B に記録しています。
+- **ビルドガイド**: [building_linux.md](building_linux.md) と [building_windows.md](building_windows.md)。`0.13.0+modi` で両ガイドを作り直しました。各手順を「実行するコマンド」と「合格の確認」の組にし、冒頭に手順の一覧と所要時間を置き、対話が要る箇所（管理者権限のインストーラ、ライセンスの同意、ダウンロードの認証）を印で区別しています。人が上から順に読んでも、AI エージェントに手順ごとに実行と確認をさせても進められる構成です。`0.13.1+modi` では、5.4 節（mmengine のパッチ）をオプションの手順（トレーナーの checkpoint を読む人だけが mmengine を入れる）に替え、9 節を「`0.13.0+modi` からの更新」に書き換えました。`0.13.2+modi` では 9 節を「`0.13.1+modi` からの更新」に書き換え、`0.13.0+modi` からの更新を 9.6 節、`0.12.4+modi` 以前からの更新を 9.7 節に移しました。各ガイドはベースごとの検証を付録 B に記録しています。
 - **upstream に戻したもの**: `_preload_tensorrt_runtime()`（`jasna/upscale/nvvfx_effects.py`）は upstream の実装のままです。`0.12.4+modi` までは TensorRT-RTX フレーバー向けに `tensorrt_libs` が無い環境を許す差分がありました。
-- **lint**: upstream が v0.13.1 で入れた ruff の検査（`F` / `E9` / `B`）を、フォークのコードにも通しています（残るのは素の v0.13.1 と同じ 2 件）。
+- **ライセンスの表記（SPDX ヘッダー）**: upstream は v0.13.2 で、自分のソースファイルの先頭に `SPDX-FileCopyrightText: Kruk2 and contributors` と `SPDX-License-Identifier: AGPL-3.0-only` の 2 行を入れました。このフォークだけにあるソースファイル（82 個。テストとスクリプトを含む）には、同じ形式で著作権者を `sh202603 and contributors` とした 2 行を入れました。upstream のファイルをフォークが変更したものは、upstream のヘッダーのままです。第三者のコードに由来するファイルは元の表記を保ちます（RIFE の 3 ファイルは `hzwer / Practical-RIFE contributors` と `MIT AND AGPL-3.0`）。LTX-2.5 から移植した `jasna/models/ltx_vae/conv_video_decoder.py` には入れていません（upstream も `jasna/models/ltx_vae/` のファイルにはヘッダーを入れていません）。リポジトリのライセンス（AGPL-3.0）は変わりません。ヘッダーの有無を調べるテストや CI は、upstream にもこのフォークにもありません。
+- **lint**: upstream が v0.13.1 で入れた ruff の検査（`F` / `E9` / `B`）を、フォークのコードにも通しています（残るのは素の v0.13.2 と同じ 2 件）。
 - **Windows on ARM**: 利用者の PR の内容を取り込みました（[9](#9-windows-on-arm)）。x64 では、LTX のモデルファイルの読み方（[6](#6-このブランチで保持しているバグ修正)）を除き、環境変数で選ばない限り動作は変わりません。
-- **既知の未対応**: frozen バンドルは `v0.13.1` ベースで未検証です。VALI フォーク wheel は frozen バンドル内で未検証。`--device` で 2 枚目以降の GPU を選んだときの外部 worker（SwiftVR、RelayVSR）は未検証です（v0.13.0 は `--device` を `CUDA_VISIBLE_DEVICES` の絞り込みで実現するようになり、worker はその環境を継承します）。
+- **既知の未対応**: frozen バンドルは `v0.13.2` ベースで未検証です。VALI フォーク wheel は frozen バンドル内で未検証。`--device` で 2 枚目以降の GPU を選んだときの外部 worker（SwiftVR、RelayVSR）は未検証です（v0.13.0 は `--device` を `CUDA_VISIBLE_DEVICES` の絞り込みで実現するようになり、worker はその環境を継承します）。
 
 ---
 
@@ -292,7 +294,7 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 
 - **このフォークでは実機で確認していません。** 検証機は x64 だけです。Windows on ARM での動作は、PR の作者の報告（RTX Spark N1X で 512 px の LTX の短い素材が完走）によります。壊れた場合は issue #7 で受けます。
 - **x64 の動作は、LTX のモデルファイルの読み方を除いて変えていません。** 読み方は 2026-12-17 に Windows 全体で直接読み込みにしました（[6](#6-このブランチで保持しているバグ修正)）。ほかの項目は、下の表の環境変数を設定しない限り働きません。`tests/test_windows_arm64_modi.py` が、それらが既定で無効なことと、Windows on ARM の経路を Linux x64 で強制したときの動作を確かめます。
-- **upstream との関係**: upstream は v0.13.1 で Linux の ARM64（DGX Spark）に対応しました。Windows on ARM は upstream の対象外です（upstream の development.md は、検出が未対応、LTX が未検証としています）。
+- **upstream との関係**: upstream は v0.13.1 で Linux の ARM64（DGX Spark）に対応しました。Windows on ARM について、v0.13.2 の upstream の development.md は「ネイティブの Windows ARM64 のビルドは予定していない」「ソースから個々の部品を試せるが、モザイクの検出は使えない」としています（upstream の issue [#1018](https://github.com/Kruk2/jasna/issues/1018)。NVIDIA 向けの検出は 2 種とも TensorRT が要り、TensorRT 11 系の ARM64 の wheel ではエンジンのビルドが失敗した、とあります）。v0.13.1 の同じ文書にあった「検出の対応は別の PR で進めている」という記述は無くなりました。このフォークは、下の表の `JASNA_RFDETR_BACKEND` で検出を TensorRT 以外で動かせるので、Windows on ARM でも検出から出力まで通して実行する経路があります。upstream との差はこの点です。
 
 | 項目 | 働く条件 | 内容 |
 | --- | --- | --- |
@@ -348,6 +350,14 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 ## 付録 B: リベース履歴
 
 各ベースへのリベースで取り込んだ upstream の主変更と本フォークの対応の記録（新しい順）。
+
+### `v0.13.2` ベース（2026-12-20 取り込み）
+
+upstream は v0.13.2 をリリースした（v0.13.1 `c00df37b` から 92 コミット）。差分の大半は、ソースファイル 538 個への SPDX ヘッダーの追加（`9e95b636`、`8650dcb7`）と、非公開の submodule（`jasna/protection`）を進める 20 コミットである。主要点: **LTX の window のデコードが、メモリ計画の割り当て（`decode budget`）を VRAM の上限にするようになった**（`FreeVramBudget(device, grant)`。実測の空きと割り当ての小さいほうを使う）。デコードの分割は canvas の大きさごとに持ち、問題なくデコードできた window が続くと元に戻る。**LTX のトラックが分かれる箇所と合流する箇所を 12 フレームのフェードでつなぐ**（`Track.fade_in` / `fade_out`）。BasicVSR++ でも、1 つのモザイクが 2 つに分かれたときに crop を 1 つに保つ（`ClipTracker._split_crop`）。動画全体の encode は、window の無い 10 秒以上の区間を seek で飛ばす（scan が pts を保存する）。デコードの結果に非有限値があればエラーで止める。メモリ計画は、video decoder、受け渡し中のフレーム、フレーム生成、RTX Super Res にも数値を持つようになった。`--scan-interval`、scan の報告の `boxes`、GUI の範囲を指定した scan、プリセットごとの出力ファイル名のパターン、Linux の KDE のファイルダイアログ、LTX のモデル一覧の v1 / v2 の表記、ログからメモリの判断を集計する `scripts/memory_report.py`。`docs/en/development.md` の Windows on Arm の記述が書き直された（[9](#9-windows-on-arm)）。GPU スタックのピン、VALI フォークの版（`fc39271`）、TensorRT エンジンのファイル名、LTX のモデルファイルは変わっていない。`pyproject.toml` の変更は版数の行だけである。
+
+fork 側: 履歴を作り直さず、v0.13.2 を `modi` に merge した（衝突 10 ファイル、どれも数行）。それまでの先端はタグ `modi-v0131-final`（`27230b8b`）に残る。**追従**: (1) `restore_video` に、upstream の `decode_grant` とフォークの `scan_frames` の両方を通した。(2) `--upscale-order before` のジョブでは、`decode budget` を、拡大した後のフレームの大きさで、upscaler を数えずに作った計画から取る（`Pipeline._memory_plan`。LTX が読むのは拡大済みのフレームで、拡大は LTX が GPU に載る前に終わっている）。(3) GUI のフレーム生成モデルの参照ボタンを、upstream の `ask_open_file` に替えた（upstream が `tkinter.filedialog` の import を外したので、そのままでは押した時点で例外になる）。(4) 学習用の推論スクリプト `ltx_window_infer.py` は、ジョブの計画を持たないので、カードの全容量を上限として渡す。(5) compose の呼び出しから、upstream が廃止した `batch_size` を外した。**SPDX ヘッダー**: フォークだけのソース 82 個に、著作権者を `sh202603 and contributors` としたヘッダーを入れた（[7](#7-ビルド依存パッケージング)）。**ビルドガイド**: 9 節を `0.13.1+modi` からの更新手順（fast-forward の `git pull`）に書き換え、`0.13.0+modi` からの更新を 9.6 節に移した。**環境**: 既存の venv の更新で入れ替わったのは jasna 自身だけで、VALI フォーク wheel の再ビルドは不要だった。
+
+**検証**（Linux、RTX 5080、Ubuntu 26.04、ドライバ 620.70.10、2026-12-20）: 全テストで、modi だけの失敗は GUI の表示の既知 1 件（Tk 以外は modi 1 failed / 6358 passed / 141 skipped、素の v0.13.2 1 failed / 5818 passed / 145 skipped で、失敗は両方とも `test_locales.py` の同じ 1 件。GUI のテスト 5 ファイルは modi 1 failed / 165 passed、素の v0.13.2 164 passed）。ruff は追跡しているファイルに対して素の v0.13.2 と同じ 2 件。既存の TensorRT エンジンは再コンパイルなしで使われた。CLI は 68 ケースが期待どおり: v0.13.1 ベースの 62 ケースに、`--scan-interval`（`--scan-output` と組み合わせた実行と、単独での拒否）、`kiyo-ltx-v1.2` の 512 px と 768 px、`--upscale-order before` と同じ構成の `after` を足したもの。メモリ計画の行はすべて `within` で、`scripts/memory_report.py` の集計でも、計画を超えた判断と警告は 0 件だった。LTX を使わない 13 構成の出力は `0.13.1+modi` とビット単位で一致し、kukkiri の重みの 8 構成は PSNR 46.6〜62.3 dB だった（[付録 E](#付録-e-0131modi-からの変化)）。`--upscale-order before` は 5 本の素材が完走し、映像と音声のパケット数が入力と一致した。`0.13.1+modi` の出力との差は PSNR 53.6〜58.4 dB で、1 本を同じ日に同じ条件で `0.13.1+modi` でも測ると、所要時間は変わらなかった（[worker_upscale.md](worker_upscale.md#0132modi-での実測)）。拡大の途中と LTX の途中で 1 回ずつ中断して再開すると、3 回目の実行は拡大をやり直さずに 890 フレームを出力し、保存済みデータを消した。LTX の中断と再開（trial、開始から 12 秒で SIGINT）は、再開した実行が 300 フレームを出力して進行状況のフォルダーを消す。`0.13.1+modi` が保存した進行状況は使えず、端末でない実行は終了コード 1 で止まって保存分を残す（付録 E）。ビルドガイドの 9 節は、`0.13.1+modi` の clone で 9.1 節の `git pull --ff-only` が fast-forward で進むこと（自分のコミットがあると止まること）、既存の venv で 9.2 節のコマンドが jasna 自身だけを入れ替えること、更新後に `check_setup.py` が exit 0 になり 7.2 節の実行が 5 秒で 300 フレームを出すことを確かめた。**未検証**: Windows、出力の目視、GUI の操作（フレーム生成モデルの参照ボタンを含む）、新しい作業フォルダーでのセットアップ、1 つのモザイクが 2 つに分かれる素材での upstream の新しいつなぎ方、Nuitka バンドル、スキルの見本。
 
 ### `v0.13.1` ベース（2026-12-14 取り込み）
 
@@ -516,7 +526,7 @@ git checkout modi-v0124-final
 
 ## 付録 D: `0.13.0+modi` からの変化
 
-`0.13.1+modi` は upstream v0.13.1 へのリベースで、フォークの機能は外していません。更新すると、同じコマンドや設定でも結果が変わる点をまとめます。更新の手順はビルドガイドの 9 節（[Linux](building_linux.md#9-0130modi-からの更新)、[Windows](building_windows.md#9-0130modi-からの更新)）にあります。
+`0.13.1+modi` は upstream v0.13.1 へのリベースで、フォークの機能は外していません。更新すると、同じコマンドや設定でも結果が変わる点をまとめます。`0.13.1+modi` から先の変化は[付録 E](#付録-e-0131modi-からの変化)です。更新の手順はビルドガイドの 9.6 節（[Linux](building_linux.md#96-0130modi-から更新する)、[Windows](building_windows.md#96-0130modi-から更新する)）にあります。
 
 ### D.1 upstream v0.13.1 による変化
 
@@ -546,4 +556,36 @@ git checkout modi-v0124-final
 
 ### D.3 `0.13.0+modi` に戻す
 
-`0.13.0+modi` の最後の状態はタグ `modi-v0130-final` です。外した機能は無いので、通常は戻す理由がありません。不具合の切り分けなどで戻す手順は、ビルドガイドの 9.5 節にあります。
+`0.13.0+modi` の最後の状態はタグ `modi-v0130-final` です。外した機能は無いので、通常は戻す理由がありません。不具合の切り分けなどで戻す手順は、ビルドガイドの 9.6 節の末尾にあります。
+
+---
+
+## 付録 E: `0.13.1+modi` からの変化
+
+`0.13.2+modi` は、`0.13.1+modi` に upstream v0.13.2 を merge したものです。フォークの機能もオプションも外していません。更新すると、同じコマンドや設定でも結果が変わる点をまとめます。更新の手順はビルドガイドの 9 節（[Linux](building_linux.md#9-0131modi-からの更新)、[Windows](building_windows.md#9-0131modi-からの更新)）にあります。
+
+### E.1 upstream v0.13.2 による変化
+
+- **LTX のトラックの継ぎ目**: 1 つのモザイクが 2 つに分かれる箇所と、2 つが 1 つに合流する箇所で、動く側のトラックを 12 フレームのフェードでつなぎます。
+- **LTX の window のデコード**: 使う VRAM の上限が、実測の空きだけでなく、ジョブ開始時のメモリ計画の割り当て（`decode budget`）でも抑えられます。デコードの分割は canvas の大きさごとに決まり、問題なくデコードできた window が続くと元に戻ります。
+- **BasicVSR++**: 1 つのモザイクが途中で 2 つに分かれたとき、分かれた後も crop を 1 つに保ちます。そういう場面のある素材では出力が変わります。
+- **出力**: LTX を使わない 13 構成（素の復元、`--fmp4`、`rtx-super-res`、`swiftvr-distill`、RTX フレーム生成、`--upscale rtx-super-res`、`--segments` の範囲指定と `auto`、`--split-encode`、復元なしの再エンコード、GOP の途中で切った素材、`--upscale relayvsr` の復元ありと復元なし）の出力は、`0.13.1+modi` と全フレームがビット単位で一致しました（Linux、RTX 5080）。LTX の出力は一致しません。kukkiri の重みの 8 構成で、`0.13.1+modi` との差は輝度の PSNR で平均 46.6〜62.3 dB でした（480p の 890 フレームの素材で 46.6〜48.8 dB、1080p の 899 フレームの素材で 50.0〜62.3 dB）。同じ版で同じコマンドを 2 回実行したときの差は 46〜50 dB です。
+- **中断した LTX ジョブの再開**: `0.13.1+modi` が保存した進行状況（`.<出力名>.jasna-resume`）は使えません。保存分には版が記録されていて、合わないと `Saved progress no longer matches the input, settings or app version` を出します。端末では、保存分を捨てて最初からやり直すかを尋ねます。スクリプトやリダイレクトでの実行はエラーで止まるので、フォルダーを消してからやり直します。更新の前に、中断中のジョブは終わらせておくことを勧めます。
+- **動画全体の encode**: モザイクの無い区間が 10 秒以上続くと、その区間を読まずに seek で飛ばします。`--upscale-order before` のジョブは、これまでどおり順に読みます。
+- **デコードの結果の検査**: window のデコードの結果に非有限値があると、エラーで止まります。同じコマンドをもう一度実行すると、保存済みの続きから再開します。
+- **LTX の native block**: ソースの各ファイルにライセンスのヘッダーが加わりました。処理の内容は同じですが、ビルドはやり直しになります。Linux は次の LTX の実行で自動的にビルドし直します（RTX 5080 で、更新後の最初の trial が 47 秒、2 回目からは 20 秒）。Windows で `scripts/build_ltx_native.py` を使っていた場合は、`check_setup.py` が警告を出します。block はそのまま動き、スクリプトをもう一度実行すると警告は消えます。
+- **追加された機能**（このフォークでもそのまま使えます）: `--scan-interval`（`--scan-output` と組み合わせて、検出を掛ける間隔を秒で指定する）、scan の報告の検出枠（`boxes`）、GUI の範囲を指定した scan とプリセットごとの出力ファイル名のパターン、Linux の KDE のファイルダイアログ、`scripts/memory_report.py`（ログからメモリの判断を集計する）。
+
+### E.2 このフォークの変化
+
+- **`--upscale-order before`**: LTX の window のデコードに使える VRAM の上限（`decode budget`）を、拡大した後のフレームの大きさで作ったメモリ計画から取るようになりました（upscaler は数えません）。コマンド、処理の順序、中間ファイルは変わりません。4 本の素材で、出力のフレーム数とタイムスタンプは `0.13.1+modi` と同じでした。画素の差は PSNR 53.6〜58.4 dB で、`0.13.1+modi` を 2 回実行したときの差（55.8 dB）と同じ水準です。所要時間は、1 本を同じ条件で測ると `0.13.1+modi` と変わりませんでした（[worker_upscale.md](worker_upscale.md#0132modi-での実測)）。
+- **ソースファイルのライセンスの表記**: フォークだけのソースファイルに SPDX ヘッダーを入れました（[7](#7-ビルド依存パッケージング)）。動作は変わりません。
+- **GUI のフレーム生成モデルの参照ボタン**: upstream のファイルダイアログの関数を使うようになりました（Linux の KDE では KDE のダイアログが開きます）。
+- **TensorRT エンジン**: 名前は変わらないので、再コンパイルは起きません。
+- **venv**: 入れ替わるのは jasna 自身だけです。VALI フォーク wheel の再ビルドは要りません。
+- **kukkiri の変換済みフォルダー、RelayVSR と SwiftVR の checkout**: そのまま使えます。
+- **Windows on ARM**: コードの変更はありません。upstream の文書の記述との関係を [9](#9-windows-on-arm) に書き足しました。
+
+### E.3 `0.13.1+modi` に戻す
+
+`0.13.1+modi` の最後の状態はタグ `modi-v0131-final` です。依存は同じなので、戻す手順はビルドガイドの 9.5 節のコマンドだけです。

@@ -2,11 +2,11 @@
 
 How to set up Jasna on Linux and run it **from source**.
 
-> **Branch and base.** This guide covers `0.13.1+modi` (upstream `c00df37b` = the v0.13.1 tag). The GPU stack follows upstream's pins (the versions are in [Section 5.3](#53-install-jasna-itself)). What this branch changes on top of upstream, and why, is in [changes_vs_upstream.md](changes_vs_upstream.md).
+> **Branch and base.** This guide covers `0.13.2+modi` (upstream `187a28a1` = the v0.13.2 tag). The GPU stack follows upstream's pins (the versions are in [Section 5.3](#53-install-jasna-itself)). What this branch changes on top of upstream, and why, is in [changes_vs_upstream.md](changes_vs_upstream.md).
 >
-> **Verified** on Ubuntu 26.04 LTS with an RTX 5080 on 2026-12-14 (`0.13.1+modi`). What was run, and the earlier bases, are in [Appendix B](#appendix-b-history-of-this-setup). Other distributions work too, but package names and the ffmpeg install steps differ.
+> **Verified** on Ubuntu 26.04 LTS with an RTX 5080 on 2026-12-20 (`0.13.2+modi`). What was run, and the earlier bases, are in [Appendix B](#appendix-b-history-of-this-setup). Other distributions work too, but package names and the ffmpeg install steps differ.
 >
-> **Updating from `0.13.0+modi`?** [Section 9](#9-updating-from-0130modi) is all you need to read.
+> **Updating from `0.13.1+modi`?** [Section 9](#9-updating-from-0131modi) is all you need to read.
 >
 > **VALI is required.** You build Kruk2's VALI fork (`python_vali` 4.8.8) yourself and install it (Section 5.2). 4.8.8 is not on PyPI, and jasna's VALI decoder uses an API only the fork has. This makes the CUDA Toolkit and the FFmpeg dev packages prerequisites.
 >
@@ -30,7 +30,7 @@ The guide follows these conventions, so that a person can read it top to bottom 
 | S2 | Clone the repository ([Section 2](#2-clone-the-repository)) | automatic | 1 min | `git -C "$WORKSPACE/jasna" branch --show-current` prints `modi` |
 | S3 | Python 3.13 venv ([Section 3](#3-create-the-python-virtual-environment)) | automatic | seconds | `.venv/bin/python --version` is 3.13.x |
 | S4 | Build the VALI fork wheel ([5.1](#51-install-the-build-packages), [5.2](#52-build-the-vali-fork-wheel)) | automatic (needs network) | 3 to 10 min | `vali/dist/python_vali-4.8.8-*.whl` exists |
-| S5 | Install jasna ([5.3](#53-install-jasna-itself)) | automatic (downloads about 6 GB) | 5 to 15 min | `.venv/bin/python -m jasna --version` prints `0.13.1+modi` |
+| S5 | Install jasna ([5.3](#53-install-jasna-itself)) | automatic (downloads about 6 GB) | 5 to 15 min | `.venv/bin/python -m jasna --version` prints `0.13.2+modi` |
 | S6 | Place the model weights ([Section 6](#6-place-the-model-weights-and-assets)) | **manual** (taken from upstream's release) | 5 min | the two required files are in `model_weights/` |
 | S7 | Check the whole setup ([7.1](#71-checking-the-whole-setup)) | automatic | 10 s | `check_setup.py` exits with code 0 |
 | S8 | Smoke run ([7.2](#72-smoke-run)) | automatic (uses the GPU) | 15 to 60 min the first time, under 1 min after that | the output has 300 frames |
@@ -103,7 +103,7 @@ WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; mkdir -p "$WORKSPACE"; cd "$WORKSPACE
 ```bash
 WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"
 git -C "$WORKSPACE/jasna" branch --show-current     # -> modi
-grep -n '^__version__' "$WORKSPACE/jasna/jasna/__init__.py"   # -> "0.13.1+modi"
+grep -n '^__version__' "$WORKSPACE/jasna/jasna/__init__.py"   # -> "0.13.2+modi"
 ```
 
 ---
@@ -199,7 +199,7 @@ VIRTUAL_ENV="$PWD/.venv" uv pip install -e '.[dev,nvidia]' \
 
 ```bash
 WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
-.venv/bin/python -m jasna --version                 # -> 0.13.1+modi
+.venv/bin/python -m jasna --version                 # -> 0.13.2+modi
 .venv/bin/python -c "import python_vali as v; print(hasattr(v.PyDecoder, 'DecodeSingleSurfaceAsyncDetailed'))"   # -> True
 ```
 
@@ -314,7 +314,7 @@ WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
 
 ```
 [PASS] python                 3.13.18
-[PASS] jasna                  0.13.1+modi
+[PASS] jasna                  0.13.2+modi
 [PASS] dependencies           every pin of the [nvidia] extra is installed (torch 2.12.1+cu130)
 [PASS] python_vali            4.8.8 with the fork API
 [INFO] trainer checkpoints    mmengine is not installed: BasicVSR++ checkpoints saved by the trainer cannot be loaded (the published weights need no mmengine)
@@ -377,20 +377,94 @@ For now there is **no public way to produce a packaged, frozen Linux binary from
 
 ---
 
-## 9. Updating from `0.13.0+modi`
+## 9. Updating from `0.13.1+modi`
 
-How to update a setup of `0.13.0+modi` (the upstream v0.13.0 base) to `0.13.1+modi`. A new setup does not need this section. When you update from `0.12.4+modi` or older, read [Section 9.6](#96-updating-from-0124modi-or-older) first.
+How to update a setup of `0.13.1+modi` (the upstream v0.13.1 base) to `0.13.2+modi`. A new setup does not need this section. When you update from `0.13.0+modi`, read [Section 9.6](#96-updating-from-0130modi) first; from `0.12.4+modi` or older, read [Section 9.7](#97-updating-from-0124modi-or-older) first.
 
 **Before you update:**
 
-- **Finish interrupted LTX jobs first.** Progress saved by `0.13.0+modi` (`.<output name>.jasna-resume`) cannot be used by `0.13.1+modi`, so after the update such a job starts from the beginning (Section 9.3).
-- **Save your own changes to `modi` first.** Section 9.1 resets `modi` to `origin/modi`, which removes your own commits and uncommitted changes from the working tree.
-- **Nothing has to be built again.** The venv is updated in place with the command of Section 9.2. The VALI wheel, the TensorRT engines, the model weights and converted kukkiri folders stay as they are.
-- **No feature was removed.** The only option that is gone is `--ltx-previous-models`. Section 9.3 lists where the same command now gives a different result: read it before you update.
+- **Finish interrupted LTX jobs first.** Progress saved by `0.13.1+modi` (`.<output name>.jasna-resume`) cannot be used by `0.13.2+modi`, so after the update such a job starts from the beginning (Section 9.3).
+- **Nothing has to be built again.** The venv is updated in place with the command of Section 9.2. The VALI wheel, the TensorRT engines, the model weights, converted kukkiri folders and the RelayVSR and SwiftVR checkouts stay as they are.
+- **No feature and no option was removed.** Section 9.3 lists where the same command now gives a different result: read it before you update.
+- **If `modi` carries your own commits**, the `git pull --ff-only` of Section 9.1 stops without changing anything. Bring the update in with `git merge origin/modi` then.
 
 ### 9.1 Update the code
 
-The `modi` branch was rebuilt on top of v0.13.1, so a fast-forward `git pull` cannot update it. Reset to `origin/modi` instead.
+`0.13.2+modi` is `0.13.1+modi` with upstream v0.13.2 merged in. The history was not rebuilt, so a fast-forward `git pull` updates the checkout.
+
+```bash
+WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
+git status --short --untracked-files=no      # your own changes, if any, show up here
+git fetch origin --tags
+git checkout modi
+git pull --ff-only origin modi
+```
+
+**Pass when:**
+
+```bash
+WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"
+grep -n '^__version__' "$WORKSPACE/jasna/jasna/__init__.py"   # -> "0.13.2+modi"
+```
+
+> `git pull --ff-only` stops with `Not possible to fast-forward` when `modi` carries your own commits. Nothing has changed at that point: bring the update in with `git merge origin/modi`, or move your commits to another branch and run it again. When uncommitted changes touch a file the update changes, git also stops without changing anything. The last state of `0.13.1+modi` can always be taken from the tag `modi-v0131-final`.
+
+### 9.2 Update the venv
+
+Run the install command of Section 5.3 again as it is. Neither the pins of the GPU stack nor any other dependency changed. What is replaced is jasna itself (the version it shows).
+
+```bash
+WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
+VIRTUAL_ENV="$PWD/.venv" uv pip install -e '.[dev,nvidia]' \
+    --find-links "$WORKSPACE/vali/dist" \
+    --extra-index-url https://download.pytorch.org/whl/cu130 \
+    --index-strategy unsafe-best-match \
+    --prerelease=allow
+```
+
+- **No VALI rebuild** (the fork is still pinned at `fc39271`).
+- **The native LTX block is rebuilt automatically by the next LTX run.** Every source file gained a license notice; what the code does is unchanged. As on the first run, this needs the compiler on PATH.
+- TensorRT engines are not rebuilt (the engine names did not change).
+- mmengine, if installed, stays.
+
+### 9.3 Bring commands and settings in line
+
+Where the same command now gives a different result or behaves differently. The full list is in [Appendix E of changes_vs_upstream.md](changes_vs_upstream.md#appendix-e-changes-since-0131modi).
+
+- **Saved LTX progress** (`.<output name>.jasna-resume`) is not carried over: the progress records the version that saved it and is not used by another one. Running the command of a job interrupted under the previous version prints `Saved progress no longer matches the input, settings or app version`. In a terminal, jasna then asks whether to discard the saved part and start over (the GUI asks the same). A run from a script or with redirected output stops with the error instead: delete that folder and run again.
+- **The LTX output does not match the previous version's pixel for pixel.** Upstream now joins the places where a mosaic track splits or merges with a 12-frame fade, and takes the VRAM limit for decoding windows from the memory plan. LTX output also varies slightly from run to run within one version. Over 8 configurations with the kukkiri weights, the difference from the output of `0.13.1+modi` was 46.6 to 62.3 dB (mean luma PSNR); none was below the difference between two runs of one version (46 to 50 dB; Linux, RTX 5080).
+- **The BasicVSR++ output** changes where one mosaic splits into two partway (an upstream fix: the crop stays one after the split). Material without such a scene is unaffected: the output of 13 configurations without LTX, on the bundled test clip and others, matched that of `0.13.1+modi` bit for bit on every frame (Linux, RTX 5080).
+- **`--upscale-order before`**: the VRAM limit for decoding LTX windows (the memory plan's `decode budget`) is now computed for the frame size after the upscale. The upscale has ended before LTX is on the GPU, so no upscaler is counted. In a job that upscales 720x480 to 1620x1080, the video decoder and the frames in flight the plan counts go from 34 MiB to 173 MiB, and the limit drops by that much (`plan=` in the log of an RTX 5080 16 GB is 11,964 to 12,256 MiB). The command and the order of the stages are unchanged.
+- **New options** (upstream): `--scan-interval` (with `--scan-output`, the interval in seconds at which detection runs). The GUI gained a scan over a chosen range, an output file name pattern per preset, and v1 / v2 labels in the list of LTX models. A preset saved with `0.13.1+modi` loads as it is (its file name pattern is empty, so the queue's setting applies as before).
+- **kukkiri weights and the RelayVSR and SwiftVR checkouts** are used as they are. Nothing is converted again and no checkout needs an update.
+
+### 9.4 Check
+
+Run Section 7.1 (`check_setup.py`) and Section 7.2 (the test clip). After a finished update:
+
+- **`check_setup.py` exits with 0** and its `jasna` line shows `0.13.2+modi`.
+- **Section 7.2 starts without compiling TensorRT engines and ends within a minute** (as seen on Linux: 5 seconds on an RTX 5080). If a compilation does start, let it finish.
+- **If you use LTX**: the first LTX job after the update takes longer, because the native block and the kernels are built again (on an RTX 5080 the trial run of the bundled test clip took 47 seconds, then 20 seconds from the second run on).
+
+### 9.5 Going back
+
+```bash
+WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
+git checkout modi-v0131-final
+VIRTUAL_ENV="$PWD/.venv" uv pip install -e '.[dev,nvidia]' \
+    --find-links "$WORKSPACE/vali/dist" \
+    --extra-index-url https://download.pytorch.org/whl/cu130 \
+    --index-strategy unsafe-best-match \
+    --prerelease=allow
+```
+
+The dependencies are the same, so this command alone brings the venv back. To use both versions side by side, do not move one venv back and forth: check the old version out into a directory of its own with `git worktree add ../jasna-0131 modi-v0131-final` and give it its own venv.
+
+### 9.6 Updating from `0.13.0+modi`
+
+The `modi` branch was rebuilt on top of v0.13.1 at `0.13.1+modi`, so a fast-forward cannot update a checkout of `0.13.0+modi`. In place of Section 9.1, reset to `origin/modi` with the block below, then run Sections 9.2 and 9.4.
+
+**Save your own changes to `modi` first.** The block removes your own commits and uncommitted changes from the working tree.
 
 ```bash
 WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
@@ -405,68 +479,31 @@ git reset --hard origin/modi
 
 ```bash
 WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"
-grep -n '^__version__' "$WORKSPACE/jasna/jasna/__init__.py"   # -> "0.13.1+modi"
+grep -n '^__version__' "$WORKSPACE/jasna/jasna/__init__.py"   # -> "0.13.2+modi"
 ```
 
 > `git reset --hard` removes your own commits on `modi` and your uncommitted changes from the working tree. Keep what you need on `modi-before-v0131` above or on another branch before you run it. The last state of `0.13.0+modi` can always be taken from the tag `modi-v0130-final`.
 
-### 9.2 Update the venv
+On top of Section 9.3, the following changed. The full list is in [Appendix D of changes_vs_upstream.md](changes_vs_upstream.md#appendix-d-changes-since-0130modi).
 
-Run the install command of Section 5.3 again as it is. The pins of the GPU stack did not change. What changes is jasna's own version and `ruff`, which the `dev` extra gained.
-
-```bash
-WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
-VIRTUAL_ENV="$PWD/.venv" uv pip install -e '.[dev,nvidia]' \
-    --find-links "$WORKSPACE/vali/dist" \
-    --extra-index-url https://download.pytorch.org/whl/cu130 \
-    --index-strategy unsafe-best-match \
-    --prerelease=allow
-```
-
-- **No VALI rebuild** (the fork is still pinned at `fc39271`).
+- **The venv**: besides jasna itself, the command of Section 9.2 installs `ruff`, which the `dev` extra gained.
 - **mmengine is no longer a dependency.** The mmengine of an existing venv is not removed; it stays. Keeping it lets you go on reading BasicVSR++ checkpoints saved by the trainer (Section 5.4). If you do not use them, remove it with `VIRTUAL_ENV="$PWD/.venv" uv pip uninstall mmengine`. If the default restoration model in `model_weights/` is the 287 MB full file, however, removing mmengine stops every default run. Look at the `restoration model` line of `check_setup.py` first (no such line means the 78 MB regular file, and mmengine can go).
 - **The native LTX block is rebuilt automatically by the next LTX run** (its sources changed; as on the first run, this needs the compiler on PATH).
-- TensorRT engines are not rebuilt (the engine names did not change).
-
-### 9.3 Bring commands and settings in line
-
-Where the same command now gives a different result or behaves differently. The full list is in [Appendix D of changes_vs_upstream.md](changes_vs_upstream.md#appendix-d-changes-since-0130modi).
-
 - **`--ltx-auto-split` is now on by default** (an upstream change: mosaics lower than 9% of the frame height are restored by BasicVSR++). A command that restored with LTX alone takes the same path as before with `--ltx-auto-split 0`. In the GUI this is the "LTX only for big mosaics" setting, and its new default is on. A preset saved with `0.13.0+modi` loads with the value it was saved with.
 - **Redrawing LTX windows** (an LTX model with `--secondary-restoration swiftvr-inline` / `swiftvr-distill` / `relayvsr`) does not go with auto split. When `--ltx-auto-split` is not written, it is turned off for the job and one line says so. A value above 0 is an error. Earlier commands run as they are.
 - **`--ltx-previous-models` is gone.** Use the model names `--restoration-model-name ltx-v1` (2-step) or `ltx-4step-v1` (4-step) instead. A kukkiri folder that still has the `alpha1` names is renamed or read as `ltx-v1` ([ltx_kukkiri.md](ltx_kukkiri.md#using-a-folder-converted-with-0124modi)).
-- **Saved LTX progress** (`.<output name>.jasna-resume`) is not carried over. Running the command of a job interrupted under `0.13.0+modi` prints `Saved progress no longer matches the input, settings or app version`. In a terminal, jasna then asks whether to discard the saved part and start over (the GUI asks the same). A run from a script or with redirected output stops with the error instead: delete that folder and run again. Finishing interrupted jobs before the update saves the work.
 - **If you run jasna from scripts**, two more things change. A run with `--restoration-model-name none` alone no longer ends with an error: it re-encodes the video. An LTX job with a `--temporal-overlap` other than the default prints a warning that it has no effect (the run goes on).
 - **kukkiri weights**: a converted folder (one with the `alpha2` names) works without converting again. Only if you want the newer `kiyo-ltx-v1.2`, which kukkiri recommends, download the files you lack (with only v1 at hand, two files of 14.7 GB together; with the source files of v1.1, just the LoRA of 1.3 GB) and convert them into a folder of their own with `--kiyo v1.2` ([ltx_kukkiri.md](ltx_kukkiri.md)). Folders you converted before can stay.
 - **If you use RelayVSR**: a RelayVSR checkout at `d21ecae` (2026-12-06) or newer needs no update (moving it to the current tip `3decc41` gives the same output). Update an older checkout with `git pull` ([worker_upscale.md](worker_upscale.md)).
+- **`check_setup.py`**: the `[INFO] trainer checkpoints` line says whether mmengine is still installed.
 
-### 9.4 Check
+To go back to `0.13.0+modi`, use the tag `modi-v0130-final` in the command of Section 9.5. If you removed mmengine, this command installs it again. `0.13.0+modi` uses mmengine with a patch, so run Section 5.4 of this guide as it is at the tag `modi-v0130-final`. To use both versions side by side, do not move one venv back and forth: check the old version out into a directory of its own with `git worktree add ../jasna-0130 modi-v0130-final` and give it its own venv.
 
-Run Section 7.1 (`check_setup.py`) and Section 7.2 (the test clip). After a finished update:
-
-- **`check_setup.py` exits with 0** and its `jasna` line shows `0.13.1+modi`. The `[INFO] trainer checkpoints` line says whether mmengine is still installed.
-- **Section 7.2 starts without compiling TensorRT engines and ends within a minute** (as seen on Linux). If a compilation does start, let it finish.
-- **If you use LTX**, run one of your usual commands and compare the log with the changes of Section 9.3 (the auto split default, the one line when LTX windows are redrawn).
-
-### 9.5 Going back
-
-```bash
-WORKSPACE="${WORKSPACE:-$HOME/jasna-dev}"; cd "$WORKSPACE/jasna"
-git checkout modi-v0130-final
-VIRTUAL_ENV="$PWD/.venv" uv pip install -e '.[dev,nvidia]' \
-    --find-links "$WORKSPACE/vali/dist" \
-    --extra-index-url https://download.pytorch.org/whl/cu130 \
-    --index-strategy unsafe-best-match \
-    --prerelease=allow
-```
-
-If you removed mmengine, this command installs it again. `0.13.0+modi` uses mmengine with a patch, so run Section 5.4 of this guide as it is at the tag `modi-v0130-final`. To use both versions side by side, do not move one venv back and forth: check the old version out into a directory of its own with `git worktree add ../jasna-0130 modi-v0130-final` and give it its own venv.
-
-### 9.6 Updating from `0.12.4+modi` or older
+### 9.7 Updating from `0.12.4+modi` or older
 
 `0.13.0+modi` removed several of the fork's features (SeedVR2, FlashVSR, the offline three-phase SwiftVR mode, `--ltx-crop-vsr`, the torchcodec backend, `--fp8-recon`, the TensorRT-RTX flavor, A/B model comparison, `jasna-postprocess`), so first check in [Appendix C of changes_vs_upstream.md](changes_vs_upstream.md#appendix-c-consolidation-since-0124modi) that the features you use are still there. If you need a removed feature, do not update: stay on the tag `modi-v0124-final` ([C.4](changes_vs_upstream.md#c4-staying-on-0124modi)).
 
-To update, do Sections 9.1 to 9.4 and the following.
+To update, do the following on top of Section 9.6 (which sends you on to Sections 9.2 and 9.4).
 
 - **A venv made with the `nvidia-rtx` extra (the TensorRT-RTX flavor) cannot be used.** Create it again from Section 3 (`rm -rf .venv`). In any other venv the command of Section 9.2 replaces `av` (18.1.0 to 18.1.1) and `opencv-python` (4.13 to 5.1.x). `torchcodec` and `nvidia-cudnn-frontend` do no harm if they stay.
 - **Converted kukkiri folders**: the file name of the 2-step transformer changed from `alpha1` to `alpha2`. Rename it, or read the folder with `--restoration-model-name ltx-v1`.
@@ -550,6 +587,7 @@ The first-run wizard calls upstream's `grab_modal()` 250 ms late (`jasna/gui/wiz
 
 How the from-source steps changed with each base, and when this guide was verified (newest first). Steps that are no longer needed are kept as a summary only; their full text is in this file's git history. Older entries name features that `0.13.0+modi` removed (torchcodec, FP8, FlashVSR, SeedVR2, `--ltx-crop-vsr`, `jasna-postprocess`) and refer to the Appendix A.3 of their time (the TensorRT runtime preload of RTX Super Res, which is upstream's implementation again and no longer a difference).
 
+- **v0.13.2 base (Linux verified 2026-12-20, RTX 5080, Ubuntu 26.04, driver 620.70.10)**: no pin change, no VALI rebuild (`fc39271`), no engine recompilation. The setup steps (Sections 2 to 7) are unchanged. Section 9 was rewritten as the update from `0.13.1+modi`. The history was not rewritten at this base, so the code is updated with `git pull --ff-only`. The update from `0.13.0+modi` moved to Section 9.6 and the one from older bases to Section 9.7. Verified: in a clone at `0.13.1+modi` the command of Section 9.1 fast-forwards, stops with `Not possible to fast-forward` when the clone has a commit of its own, and stops without changing anything when a file the update touches has an uncommitted change. The command of Section 9.2 on an existing venv (`0.13.1+modi`) replaced only jasna itself. After the update, `check_setup.py` of Section 7.1 exits 0 (`[PASS] jasna 0.13.2+modi`) and Section 7.2 writes 300 frames in 5 s. The sources of the native LTX block gained license headers, so the first LTX job after the update builds it again (47 s for a trial, 20 s from the second one). Progress of an LTX job interrupted under `0.13.1+modi` cannot be used (Section 9.3). A setup in a new working folder (Sections 2 to 7.2) and Section 1.1 were not run at this base. The full tests and the CLI checks are in Appendix B of [changes_vs_upstream.md](changes_vs_upstream.md).
 - **v0.13.1 base (Linux verified 2026-12-14, RTX 5080, Ubuntu 26.04, driver 620.70.10)**: no pin change, no VALI rebuild (`fc39271`), no engine recompilation. Upstream dropped mmengine from the dependencies and deleted the bundled patch, so Section 5.4 (the mmengine patch) became an optional step (plain `mmengine==0.10.7`, only for people who load checkpoints saved by the trainer). ruff joined the `dev` extra. Section 9 was rewritten as the update from `0.13.0+modi`. `scripts/check_setup.py` no longer checks the mmengine patch; it fails only when the default restoration model is in the format the trainer saves (the 287 MB full file) and mmengine is missing. The table of Section 6 said the full file "loads too" and now says that it needs mmengine. Verification: in a new working folder, the code blocks of Sections 2 to 5.3 were run in order as they are and every pass check held (the VALI wheel build and the install; the resulting venv has no mmengine). The default restoration model in this machine's `model_weights/` is the full file, so at that point `check_setup.py` of Section 7.1 reports `[FAIL] restoration model` and points to Section 5.4, and Section 7.2 stops with the error that names the install command. After Section 5.4, `check_setup.py` exits 0 and Section 7.2 writes 300 frames through the VALI path (the full file loads with an unpatched mmengine 0.10.7 on torch 2.12.1). With a folder holding a file in the format of the 78 MB regular one, `check_setup.py` exits 0 without mmengine (the sample output of Section 7.1). Running the command of Section 9.2 on an existing venv (`0.13.0+modi`) replaces only jasna itself (checked with `--dry-run`; ruff had been installed before). Section 1.1 (apt, sudo) was not run. Progress saved by an LTX job interrupted under `0.13.0+modi` cannot be used (Section 9.3). The full test run and the CLI checks are in Appendix B of [changes_vs_upstream.md](changes_vs_upstream.md).
 - **v0.13.0 base (Linux verified 2026-12-06, RTX 5080, Ubuntu 26.04)**: two pin changes, `av` 18.1.0 to 18.1.1 (18.1.0 was yanked from PyPI) and `opencv-python` 4.13 to 5.1.x. No native code change, no VALI rebuild (`fc39271`), no engine recompilation. The bundled mmengine patch is now the same file as upstream's (an existing venv needs no re-patching). On this base the fork's features were consolidated ([Appendix C of changes_vs_upstream.md](changes_vs_upstream.md#appendix-c-consolidation-since-0124modi)); the FlashVSR and SeedVR2 sections and what this guide said about the `nvidia-rtx` extra and torchcodec are gone. The guide was restructured as well: the steps are numbered S1 to S8 and each has an acceptance check, every code block runs on its own, and the whole-setup check `scripts/check_setup.py` (Section 7.1) and the update steps from `0.12.4+modi` (Section 9) were added. The optional sections were renumbered 6.1 to 6.4. Verification: in a fresh workspace the code blocks of Sections 2 to 7.2 were run in order exactly as written, and every acceptance check passed (the VALI wheel build, the install, the mmengine patch, `check_setup.py` exiting with 0, 300 frames from the test clip, `Using VALI NVDEC decoder` in the log; the model weights were an existing folder, so no engine was compiled). Running the same blocks a second time changes nothing and ends in 6 s. Section 1.1 (apt, sudo) and Section 9 (the update) were not run. The full test suite and the CLI verification are in Appendix B of [changes_vs_upstream.md](changes_vs_upstream.md).
 - **v0.12.4 base (Linux verified 2026-11-27, RTX 5080)**: no pin change, no native code change, no VALI rebuild (`fc39271`); an existing venv only needs `uv pip install --no-deps -e .` for the version. TensorRT engine names now carry the GPU architecture (`.sm120.linux`); existing engines are renamed on first use when they still load, so nothing recompiles on a single-GPU PC.

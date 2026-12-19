@@ -16,7 +16,7 @@
   the environment variable CUDA_PATH. A [WARN] here says where this machine differs, so the line of the
   block that has to change is known before the block runs.
 
-  Defaults mirror the guide at 0.13.1+modi; when the guide says otherwise,
+  Defaults mirror the guide at 0.13.2+modi; when the guide says otherwise,
   pass the guide's value.
 #>
 [CmdletBinding()]
