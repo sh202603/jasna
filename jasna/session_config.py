@@ -101,6 +101,10 @@ UPSCALE_SWIFTVR_DEFAULT_WINDOW = 89
 UPSCALE_SWIFTVR_WINDOW_OVERLAP = 16
 
 
+# +modi: when the whole-frame upscale of ``--upscale relayvsr`` runs in an LTX job.
+UPSCALE_ORDERS = ("after", "before")
+
+
 def is_valid_upscale_height(height: int) -> bool:
     """Even, for 4:2:0 chroma, and within ``UPSCALE_MIN_HEIGHT``..``UPSCALE_MAX_HEIGHT``."""
     return UPSCALE_MIN_HEIGHT <= height <= UPSCALE_MAX_HEIGHT and height % 2 == 0
@@ -245,6 +249,14 @@ class SessionConfig:
     # ``relayvsr_*`` fields above, which no secondary restoration uses in such a job).
     upscale_swiftvr_tile: float = UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS
     upscale_swiftvr_window: int = UPSCALE_SWIFTVR_DEFAULT_WINDOW
+    # +modi: "after" upscales the restored frames; "before" upscales the source first and restores
+    # at the output size (``jasna/upscale/first.py``).
+    upscale_order: str = "after"
+
+    @property
+    def upscales_first(self) -> bool:
+        """+modi: whether the job upscales the whole video before it restores it."""
+        return self.upscale_order == "before" and self.upscale_model != "none"
 
     def model_path(self, name: RestorationModelName) -> Path:
         """``restoration_model_path`` belongs to the job's model; another model loads from its
@@ -322,6 +334,13 @@ class SessionConfig:
                 )
             if self.frame_generation != "none":
                 raise ValueError(f"--upscale {self.upscale_model} cannot be combined with --frame-generation")
+        if self.upscale_order not in UPSCALE_ORDERS:  # +modi
+            raise ValueError(f"Upscale order must be one of {', '.join(UPSCALE_ORDERS)}")
+        if self.upscale_order == "before":
+            if self.upscale_model != "relayvsr":
+                raise ValueError("--upscale-order before needs --upscale relayvsr")
+            if self.restoration_model_name != "ltx":
+                raise ValueError("--upscale-order before needs an LTX model (--restoration-model-name ltx)")
         if not 0.0 <= self.upscale_dlss5_intensity <= 2.0:
             raise ValueError("DLSS 5 intensity must be in [0, 2]")
 

@@ -410,7 +410,7 @@ def _scan_spans(
 
                 def counted_frames():
                     nonlocal count
-                    with closing(span.frames()) as batches:
+                    with closing((span.scan_frames or span.frames)()) as batches:  # +modi: scan_frames
                         for batch, pts in batches:
                             # A worker that failed to start ends the scan with its error.
                             if worker_ready is not None and worker_ready.done():
@@ -723,10 +723,12 @@ def restore_video(
     scene_detection: bool,
     speed_key: str,
     runtime: ModelRuntime,
+    scan_frames: FrameSource | None = None,
 ) -> None:
     """Restore every mosaic of the video ``frames`` yields as one segment. ``large_canvas``
-    is ``whole_video_large_canvas``'s decision; the decode tiles follow the free VRAM."""
-    span = LtxSpan(frames, (LtxSegment(*WHOLE_VIDEO_PTS, seed),), open_writer)
+    is ``whole_video_large_canvas``'s decision; the decode tiles follow the free VRAM.
+    +modi: ``scan_frames`` is ``LtxSpan.scan_frames``."""
+    span = LtxSpan(frames, (LtxSegment(*WHOLE_VIDEO_PTS, seed),), open_writer, scan_frames)
     restore_spans(
         [span],
         LtxRender(

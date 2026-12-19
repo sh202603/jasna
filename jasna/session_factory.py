@@ -367,7 +367,7 @@ def relayvsr_reserve_bytes(config: SessionConfig, output_size: "Size") -> int:
     then; with ``--relayvsr-kv-cache auto`` it keeps the cache in host memory when the cache
     does not fit beside these bytes."""
     reserve = RELAYVSR_RESERVE_BASE_BYTES + RELAYVSR_RESERVE_BYTES_PER_OUTPUT_PIXEL * output_size[0] * output_size[1]
-    if config.restoration_model_name == "ltx":
+    if config.restoration_model_name == "ltx" and not config.upscales_first:  # upscaled first: LTX loads after it
         reserve += RELAYVSR_RESERVE_LTX_DECODE_BYTES[bool(config.ltx_large_canvas)]
     return reserve + RELAYVSR_RESERVE_MARGIN_BYTES
 
@@ -562,6 +562,8 @@ def worker_upscale_ltx_warning(config: SessionConfig, device: "torch.device", so
     2560x1920 (4x from 480p) and at 3840x2160 (2x from 1080p). With the weights streamed from
     host memory both finished."""
     if config.upscale_model != "relayvsr" or config.restoration_model_name != "ltx" or device.type != "cuda":
+        return None
+    if config.upscales_first:  # the worker has left the GPU when LTX loads
         return None
     import torch
 

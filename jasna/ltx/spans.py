@@ -53,6 +53,10 @@ class LtxSpan:
     frames: FrameSource
     segments: tuple[LtxSegment, ...]
     open_writer: Callable[[], FrameWriter]
+    # +modi: the frames the scan detects on in place of ``frames``: the same frames in the same
+    # order at another size (the source of a video upscaled before the restoration, whose
+    # mosaics the upscaler redrew). The detector maps what it finds to the size of ``frames``.
+    scan_frames: FrameSource | None = None
 
 
 def check_cancel(cancel: threading.Event) -> None:

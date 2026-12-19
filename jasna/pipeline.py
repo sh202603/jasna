@@ -535,9 +535,57 @@ class Pipeline:
             or frame_upscale_size(self.config, int(metadata.video_width), int(metadata.video_height)) is not None
         )
 
+    def _upscale_first(self, metadata, frame_rate: FrameRateRetarget):
+        """+modi: for a job that upscales before it restores (``--upscale-order before``), the
+        upscaled video LTX restores in place of the source (``jasna/upscale/first.py``), made
+        here unless the job's checkpoint holds it; None for any other job, for a video already
+        tall enough and for a cancelled upscale. LTX opens when the upscaler has left the GPU."""
+        if not self.config.upscales_first:
+            return None
+        source_size = (int(metadata.video_width), int(metadata.video_height))
+        size = frame_upscale_size(self.config, *source_size)
+        upscaled = None
+        if size is not None:
+            from jasna.upscale.first import upscale_first
+
+            frame_ticks = _even_frame_ticks(metadata, frame_rate)
+            upscaled = upscale_first(
+                config=self.config,
+                device=self.device,
+                encoder_vendor=self._encoder_vendor,
+                render=self.resume.directory,
+                metadata=metadata,
+                size=size,
+                output_fps=frame_rate.output_fps,
+                frame_ticks=frame_ticks,
+                source_frames=self.decoded_frames(
+                    metadata, frame_stride=frame_rate.frame_stride, seek_ts=None, cut=None
+                ),
+                upscale_writer=lambda writer: self._frame_writer(writer, metadata, frame_ticks),
+                release_upscaler=self._release_upscaler,
+                cancel=self._cancel_event,
+                progress=Progressbar(
+                    total_frames=frame_rate.output_frame_count(metadata.num_frames),
+                    video_fps=float(frame_rate.output_fps),
+                    disable=self.config.disable_progress,
+                    callback=None,
+                ),
+            )
+        if not self._cancel_event.is_set():
+            self._open_ltx()
+        return upscaled
+
+    def _release_upscaler(self) -> None:
+        """+modi: the upscaler's worker ends, so LTX reads the VRAM it frees."""
+        self._session.close_upscale_worker()
+        empty_cache(self.device)
+
     def _run_ltx(self, metadata) -> None:
         frame_rate = self._resolve_frame_rate(metadata)
         resume_dir = self.resume.directory / "ltx"
+        upscaled = self._upscale_first(metadata, frame_rate)  # +modi
+        if self.config.upscales_first and self._cancel_event.is_set():
+            return
         large_canvas = self._ltx.whole_video_large_canvas(
             resume_dir, encoder_bytes=self._encoder_vram_bytes(metadata)
         )
@@ -545,21 +593,30 @@ class Pipeline:
             frozenset({"ltx"}), metadata, ltx_large_canvas=large_canvas, frame_rate=frame_rate
         )
         encoder = self._video_encoder(metadata, frame_rate, settings)
-        self._ltx.restore_video(
-            metadata,
-            self.decoded_frames(metadata, frame_stride=frame_rate.frame_stride, seek_ts=None, cut=None),
+        source_frames = self.decoded_frames(metadata, frame_stride=frame_rate.frame_stride, seek_ts=None, cut=None)
+        if upscaled is None:
             # Opened when compose starts, so frame generation loads after the denoiser is
             # gone and before the free VRAM sets the first decode's budget.
-            lambda: self._frame_writer(
-                OfflineFrameWriter(encoder, [time.monotonic()]), metadata, _even_frame_ticks(metadata, frame_rate)
-            ),
+            def open_writer():
+                return self._frame_writer(
+                    OfflineFrameWriter(encoder, [time.monotonic()]), metadata, _even_frame_ticks(metadata, frame_rate)
+                )
+        else:
+            # +modi: the frames are upscaled already: LTX reads them and detects on the source's.
+            def open_writer():
+                return OfflineFrameWriter(encoder, [time.monotonic()])
+        self._ltx.restore_video(
+            metadata if upscaled is None else upscaled.metadata,
+            source_frames if upscaled is None else upscaled.frames,
+            open_writer,
             large_canvas=large_canvas,
             frame_stride=frame_rate.frame_stride,
             output_frames=frame_rate.output_frame_count(metadata.num_frames),
-            writer_adds_frame_work=self._frame_writer_adds_work(metadata),
+            writer_adds_frame_work=upscaled is None and self._frame_writer_adds_work(metadata),
             work_dir=self.config.working_dir or self.output_video.parent,
             resume_dir=resume_dir,
             progress_callback=self.progress_callback,
+            scan_frames=None if upscaled is None else source_frames,
         )
         self._log_memory_at_end()
 
@@ -641,12 +698,17 @@ class Pipeline:
         finally:
             _log_peak_gpu_memory(gpu_memory)
 
+    def _open_ltx(self) -> None:
+        self._ltx.open(
+            resuming=lambda: saved_ltx_work(self.config, self._checkpoint_output),
+            encoder_bytes=lambda: self._encoder_vram_bytes(self._restoration_metadata()),
+        )
+
     def _run_job(self) -> None:
         try:
-            self._ltx.open(
-                resuming=lambda: saved_ltx_work(self.config, self._checkpoint_output),
-                encoder_bytes=lambda: self._encoder_vram_bytes(self._restoration_metadata()),
-            )
+            # +modi: a job that upscales first opens LTX once the upscaler has left the GPU (``_upscale_first``).
+            if not self.config.upscales_first:
+                self._open_ltx()
             self._run_restorations()
         finally:
             self._ltx.close(
@@ -669,7 +731,8 @@ class Pipeline:
             require_output_file_type(self._encoder_vendor, self.config.codec, self.output_video)
         else:
             require_constant_frame_rate(metadata)
-        plan_check = self._logged_memory_plan_check(metadata)
+        # +modi: the plan counts the upscaler beside the restoration; a job that upscales first has no such time.
+        plan_check = None if self.config.upscales_first else self._logged_memory_plan_check(metadata)
         self._prepare_upscale(metadata)
         if (
             self.segments or self.config.restoration_model_name == "ltx"

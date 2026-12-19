@@ -66,8 +66,30 @@ def _has_ltx_work(render: Path) -> bool:
     return any(any(render.glob(pattern)) for pattern in ("ltx/*.plans.npz", "ltx/*.pt"))
 
 
+# +modi: the source upscaled before the restoration (``jasna/upscale/first.py``), in the checkpoint.
+UPSCALED_DIRECTORY = "upscaled"
+UPSCALED_FRAMES = "frames.json"
+
+
+def _has_saved_upscale(render: Path) -> bool:
+    """+modi: whether ``render`` holds a finished upscaled video (its frame list is written last)."""
+    return (render / UPSCALED_DIRECTORY / UPSCALED_FRAMES).is_file()
+
+
+def _upscale_identity(config: SessionConfig) -> list | None:
+    """+modi: what the upscaled frames depend on besides the source. With ``--upscale-order before``
+    the LTX plans and latents are made from them; None for the usual order, whose saved LTX work does
+    not depend on the upscale."""
+    if not config.upscales_first:
+        return None
+    return [
+        config.upscale_model, config.upscale_height, config.upscale_strength, config.relayvsr_window_size,
+        config.relayvsr_wan_weights, config.relayvsr_kv_cache_dtype,
+    ]
+
+
 def _has_render_work(render: Path) -> bool:
-    return _has_ltx_work(render) or any(render.glob("segments/*-raw.nut"))
+    return _has_ltx_work(render) or any(render.glob("segments/*-raw.nut")) or _has_saved_upscale(render)
 
 
 def saved_ltx_work(config: SessionConfig, output: Path) -> bool:
@@ -123,6 +145,8 @@ def job_inputs(config: SessionConfig, source: Path, output: Path, metadata, spli
     # A job restoring only the scenes with mosaics is known by the ranges its scan found.
     for key in ("disable_progress", "working_dir", "decode_backend", "auto_segments", *PLAN_SETTINGS):
         del settings[key]
+    if settings["upscale_order"] == "after":  # +modi: keeps the fingerprint of checkpoints saved before the option
+        del settings["upscale_order"]
     ranges = resolve_restorations(
         splice_plan.segments if splice_plan is not None else (),
         job_restoration(config.restoration_model_name, config.ltx_seed),
@@ -160,6 +184,8 @@ def job_inputs(config: SessionConfig, source: Path, output: Path, metadata, spli
     if ranges and "ltx" in models:
         # Earlier betas padded ranges to the lengths of unrelated windows in the same job.
         latents["segment_encode"] = "native_length"
+    if (upscaled := _upscale_identity(config)) is not None:  # +modi
+        latents["upscaled"] = upscaled
     inputs = {
         "latents": latents,
         "output": output.name,
@@ -215,7 +241,7 @@ class ResumeJob:
         if manifest is not None and manifest["fingerprint"] == self.fingerprint:
             log.info("Resuming saved progress for %s", self.output.name)
             return
-        if self.matches() and _has_ltx_work(self.directory):
+        if self.matches() and (_has_ltx_work(self.directory) or _has_saved_upscale(self.directory)):  # +modi: or
             log.info("Output settings changed for %s; reusing saved LTX work and redoing the rest", self.output.name)
             if (self.directory / "segments").exists():
                 shutil.rmtree(self.directory / "segments")

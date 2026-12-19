@@ -169,11 +169,19 @@ def add_secondary_groups(parser: argparse.ArgumentParser) -> None:
 
 def add_upscale_arguments(upscale) -> None:
     from jasna.session_config import (
+        UPSCALE_ORDERS,
         UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS,
         UPSCALE_SWIFTVR_DEFAULT_WINDOW,
         UPSCALE_SWIFTVR_WINDOW_OVERLAP,
     )
 
+    upscale.add_argument(
+        "--upscale-order", choices=UPSCALE_ORDERS, default="after",
+        help="--upscale relayvsr with an LTX model: after upscales the restored frames; before upscales the "
+             "source first, detects the mosaics on the source and restores them at the output size, so the "
+             "restored areas are not upscaled again. The upscaled video is kept beside the job's saved "
+             "progress until the job is done (default: %(default)s).",
+    )
     upscale.add_argument(
         "--upscale-swiftvr-tile", type=float, default=UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS, metavar="MP",
         help="--upscale swiftvr: largest tile SwiftVR restores in one call, in megapixels after upscaling "
@@ -261,6 +269,7 @@ def session_config_fields(args: argparse.Namespace, restoration_models: dict) ->
         relayvsr_wan_offload=str(getattr(args, "relayvsr_wan_offload", "auto")),
         upscale_swiftvr_tile=float(args.upscale_swiftvr_tile),
         upscale_swiftvr_window=int(args.upscale_swiftvr_window),
+        upscale_order=str(getattr(args, "upscale_order", "after")),
     )
 
 
@@ -411,6 +420,11 @@ def check_job_options(args: argparse.Namespace, *, restoration_backend: str) -> 
     """The fork's checks that run after the system checks and before the session is built."""
     secondary_name = str(args.secondary_restoration).lower()
     _check_worker_upscale(args, secondary_name)
+    if str(getattr(args, "upscale_order", "after")) == "before":
+        if str(args.upscale).lower() != "relayvsr":
+            raise ValueError("--upscale-order before needs --upscale relayvsr")
+        if restoration_backend != "ltx":
+            raise ValueError("--upscale-order before needs an LTX model (--restoration-model-name ltx)")
 
     if secondary_name == "relayvsr":
         if restoration_backend != "ltx" or args.ltx_auto_split != 0:
