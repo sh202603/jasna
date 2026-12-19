@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only CLI tests (SwiftVR inline, SwiftVR distill, frame generation).
 
 modi 独自。上流の tests/test_main.py が使う factories.py の ``cli_args`` / ``cli_environment``

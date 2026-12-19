@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the sample agent skills under scripts/agent_skills stay installable and in step."""
 from pathlib import Path
 

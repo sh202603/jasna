@@ -1,5 +1,5 @@
-# SPDX-FileCopyrightText: 2026 sh202603
-# SPDX-License-Identifier: AGPL-3.0
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
 """
 Persistent SwiftVR inference worker — runs inside the SwiftVR venv (NOT the
 lada venv), spawned by ``SwiftVrRestorer``.

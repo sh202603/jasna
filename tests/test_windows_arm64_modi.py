@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the Windows on ARM (GB10 / RTX Spark) source-build path of PR #8, kept from breaking.
 
 The GB10 launch config is chosen by the platform, the detection backends and the torch kernels by

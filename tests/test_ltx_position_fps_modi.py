@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the frame rate of the temporal positions is read from the model file (``position_fps``)."""
 
 from __future__ import annotations

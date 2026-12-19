@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the pure parts of scripts/check_setup.py (the from-source setup check of the build guides)."""
 import importlib.util
 import sys

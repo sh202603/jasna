@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Inline SwiftVR secondary restorer (synchronous ``SecondaryRestorer``).
 
 Spawns a resident SwiftVR-venv worker (``swiftvr_inline_worker.py``) that

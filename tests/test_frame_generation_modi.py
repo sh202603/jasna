@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only frame generation tests: the writer generalised to a multiplier and a generator with
 ``interpolate``, and the backend routing.
 

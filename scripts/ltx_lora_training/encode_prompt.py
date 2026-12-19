@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Precompute jasna's ``prompt_context`` (1, 1024, 4096) bf16 for a fixed caption, the way
 ltx-core (LTX-2.3, 22B "V2" text path) does it:
 

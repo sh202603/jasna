@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: whole-frame upscaling by a model that keeps its state over the whole video
 (``--upscale relayvsr``).
 

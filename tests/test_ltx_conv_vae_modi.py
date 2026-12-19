@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: LTX-2.5's conv VAE (``CausalVideoAutoencoder``) loads beside the diffusion VAE."""
 
 from __future__ import annotations

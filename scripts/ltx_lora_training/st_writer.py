@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Streaming safetensors writer: the tensor plan (names, dtypes, shapes) is fixed up front so the
 header can be written first and each tensor appended as it is produced. A 46 GB input converts
 without holding the output in RAM."""

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: whole-frame upscaling with RelayVSR (``--upscale relayvsr``).
 
 RelayVSR is a streaming video super-resolution model: a large Wan model restores a keyframe

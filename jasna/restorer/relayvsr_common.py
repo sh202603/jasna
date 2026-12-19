@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: import-light helpers for RelayVSR (``--upscale relayvsr``, ``--secondary-restoration relayvsr``).
 
 Path resolution and the checkpoint pairs. Free of torch, so the argument checks of

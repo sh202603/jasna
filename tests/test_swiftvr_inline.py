@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tests for the inline SwiftVR secondary restorer (no GPU, no SwiftVR checkout).
 
 The real worker is replaced by a tiny stub that speaks the same length-prefixed

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi's policy on upstream's LTX super resolution (``jasna/ltx/super_res.py``): with a deblur
 pass every window is upscaled 2x, not only the ones compose enlarges; the upscalers of the
 run load before the first window decodes and are freed after the compose pass; such runs

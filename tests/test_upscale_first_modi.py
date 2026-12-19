@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: ``--upscale-order before``: an LTX job upscales the source first, detects on the source
 and restores on the upscaled frames (``jasna/upscale/first.py``)."""
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: whole-frame upscaling by a model that works on runs of frames (``--upscale swiftvr``).
 
 ``FrameUpscaleWriter`` hands its upscaler one frame at a time. A video model restores a run of

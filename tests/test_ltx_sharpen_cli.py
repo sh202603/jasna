@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """``--secondary-restoration rtx-super-res`` with an LTX model, modi's policy on upstream's
 plumbing: the CLI defaults the deblur pass to low there and refuses an explicit
 ``--rtx-scale 4`` without auto split, the session refuses a missing nvvfx before anything

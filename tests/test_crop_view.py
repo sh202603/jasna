@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Geometry of the smoothed crop view (tracking.crop_view), CPU only.
 
 The view path must be a strict generalisation of the legacy composite: with

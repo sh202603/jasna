@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Environment for worker processes that run in another project's venv.
 
 The SwiftVR and RelayVSR workers import their own torch, CUDA and

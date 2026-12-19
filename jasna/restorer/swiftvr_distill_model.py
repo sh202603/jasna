@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """TinyROIEnhancer: the lightweight 2x student distilled from SwiftVR outputs.
 
 The weights (``roi-distill-pilot-v1``) are published by their author at

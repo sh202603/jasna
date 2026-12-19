@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only restoration pipeline tests: the smoothed crop view a secondary restorer can ask for
 (``view_smoothing_window``, tracking.crop_view).
 

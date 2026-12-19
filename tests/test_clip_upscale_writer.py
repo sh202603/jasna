@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """ClipUpscaleWriter: the windows it cuts, the crossfade where two windows overlap, and that
 every source frame comes out once, in order, with its own pts (CPU)."""
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: upstream's whole-video upscaling (``--upscale``, v0.12.3) next to modi's own paths."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only session factory tests (the SwiftVR distill secondary).
 
 modi 独自。上流の tests/test_session_factory.py の ``_build_session`` と factories.py の

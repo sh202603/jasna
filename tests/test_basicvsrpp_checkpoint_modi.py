@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: BasicVSR++ checkpoints saved by the trainer (weights plus non-tensor objects) still load."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: RelayVSR as the x2 restorer of LTX windows (``--secondary-restoration relayvsr`` with
 an LTX model, ``jasna/ltx/window_restorer.py``).
 

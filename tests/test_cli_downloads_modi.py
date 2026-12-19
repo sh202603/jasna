@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the CLI's answer to an LTX model folder that still has Jasna 0.12's file names."""
 
 from __future__ import annotations

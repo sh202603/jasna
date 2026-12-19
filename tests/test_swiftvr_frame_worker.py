@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """The whole-frame SwiftVR worker's tile layout and blend weights (CPU; no SwiftVR needed: the
 worker's top level is stdlib-only)."""
 from __future__ import annotations

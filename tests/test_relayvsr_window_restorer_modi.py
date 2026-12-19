@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """``--secondary-restoration relayvsr`` (``jasna/restorer/relayvsr_window_restorer.py``): RelayVSR as
 the x2 restorer of LTX windows. One window is one video to the worker of
 ``--upscale relayvsr``; the CLI and the session accept it with an LTX model without auto split only.

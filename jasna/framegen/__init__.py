@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Frame generation (frame-rate up-conversion) for the output stage.
 
 Frame generation inserts AI-interpolated frames between the pipeline's final

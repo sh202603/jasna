@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """jasna.upscale.relayvsr: the worker wire and one video's upscaler, against a stand-in worker
 script that speaks the protocol of ``relayvsr_frame_worker.py`` (CPU, no RelayVSR needed)."""
 from __future__ import annotations

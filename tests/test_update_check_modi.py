@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only update tests: a fork build never points to upstream's in-place update.
 
 modi 独自。上流の tests/test_update_check.py / tests/test_updater.py には追記しない。

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """relayvsr_frame_worker.py itself, run as the subprocess it is: jasna's ``RelayvsrWorker`` talks
 to the real script, which imports a stand-in ``refvsr_inference`` whose stream cuts its windows
 the way RelayVSR's ``frames()`` does (CPU, no RelayVSR needed)."""

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """The modi fork's part of the ``jasna`` command line: its options, their checks and the
 ``SessionConfig`` fields they fill.
 

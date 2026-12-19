@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only RTX Super Res tests: ``--rtx-strength`` / ``--rtx-highbitrate``.
 
 modi 独自。上流の tests/test_rtx_superres_restorer.py には追記しない。その偽 nvvfx は strength と

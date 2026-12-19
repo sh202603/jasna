@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """StreamUpscaleWriter: frames that come out late keep their order and their timestamps."""
 from __future__ import annotations
 

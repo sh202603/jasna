@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: ``--upscale-order before``: the whole-frame upscale of an LTX job runs before the
 restoration instead of after it.
 

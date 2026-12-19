@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Assemble a jasna LTX model folder from a converted transformer.
 
 The folder gets the transformer under the chosen slot's file name (``--model distilled`` = the

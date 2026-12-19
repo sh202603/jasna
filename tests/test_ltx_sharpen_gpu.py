@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """``--secondary-restoration rtx-super-res`` with an LTX model end to end (modi), on the trial
 weights so no LTX model files are needed: the compose pass loads the RTX upscaler of the
 512 px canvas, the output keeps the input's frame count, and the run's speed profile is

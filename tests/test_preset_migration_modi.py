@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only preset migrations (the old checkpoint stem, the old frame-gen keys, retired keys).
 
 modi 独自。上流の tests/test_preset_migration.py には追記しない。

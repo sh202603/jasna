@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only video session tests: the fork's settings reach the session config.
 
 modi 独自。上流の tests/test_video_session.py には追記しない。

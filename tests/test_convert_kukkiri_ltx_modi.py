@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the converter from kukkiri's plain INT8 transformer to jasna's ConvRot layout."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Convert kukkiri's kiyo-ltx files into a model folder jasna's LTX restoration loads (+modi).
 
 kukkiri (https://github.com/treehog2/kukkiri) publishes LTX-2.5 22B video-only transformers

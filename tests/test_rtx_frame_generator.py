@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tests for the RTX Video Frame Generation backend (nvvfx ``VideoFrameGeneration``).
 
 The unit tests run GPU-free against a fake ``nvvfx`` module installed in

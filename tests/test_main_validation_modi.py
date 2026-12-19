@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only CLI validation tests (frame generation).
 
 modi 独自。上流の tests/test_main_validation.py と同じく factories.py の ``cli_args`` / ``run_cli``

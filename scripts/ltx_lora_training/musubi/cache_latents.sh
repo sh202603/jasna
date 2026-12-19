@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 # Cache the target and reference video latents for IC-LoRA training with Musubi Tuner (LTX-2 fork).
 # The text-encoder cache is NOT made here: Gemma 3 12B does not fit a 16 GB card even in 8-bit, so run
 # write_te_cache.py on the target cache folders afterwards instead of ltx2_cache_text_encoder_outputs.py.

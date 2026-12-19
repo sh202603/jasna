@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """jasna.upscale.swiftvr: the factor choice and the worker wire, against a stand-in worker
 script that speaks the protocol of ``swiftvr_frame_worker.py`` (CPU, no SwiftVR needed)."""
 from __future__ import annotations

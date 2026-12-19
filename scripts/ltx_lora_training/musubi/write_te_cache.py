@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Write Musubi Tuner LTX-2 text-encoder cache files from a precomputed prompt_context.
 
 Musubi normally runs Gemma 3 12B over every caption (``ltx2_cache_text_encoder_outputs.py``); on a

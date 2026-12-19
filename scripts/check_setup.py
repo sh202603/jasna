@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: check a from-source setup of this fork against the build guide.
 
 Run it with the venv's interpreter, from anywhere::

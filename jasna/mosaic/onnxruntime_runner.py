@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """ONNX Runtime runner (CPU EP) as a drop-in replacement for TrtRunner.
 
 Used on platforms where TensorRT engine building is unavailable (e.g. Windows

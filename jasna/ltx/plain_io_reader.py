@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Pure read()/seek() safetensors reader — no mmap.
 
 The Rust mmap path in every published ``safetensors`` wheel memory-maps the whole file. On

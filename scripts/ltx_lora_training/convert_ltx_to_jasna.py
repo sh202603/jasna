@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Convert an ltx-core LTX-2.3 checkpoint into the transformer file jasna's LTX path reads.
 
 Input: one safetensors in ltx-core's bundle layout (``model.diffusion_model.*`` plus the audio,

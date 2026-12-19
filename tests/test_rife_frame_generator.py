@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tests for the RIFE frame-generation backend.
 
 The neural model itself needs weights, so end-to-end interpolation is exercised

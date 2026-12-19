@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only blend buffer tests: compositing a clip restored on the smoothed crop view
 (``SecondaryRestoreResult.view_placements``, tracking.crop_view).
 

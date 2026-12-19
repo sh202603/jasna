@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: whole-frame upscaling with SwiftVR (``--upscale swiftvr``).
 
 SwiftVR is the one-step diffusion video restorer the secondary restoration runs on 256px mosaic

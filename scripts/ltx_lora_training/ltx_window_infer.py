@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Window-level LTX inference in the training geometry, for checking a LoRA without the full pipeline.
 
 The whole 512x512x121 input clip (a dataset ``lq`` pair, mosaic + degradation) is the reference window:

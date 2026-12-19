@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the fork's command-line options reach ``SessionConfig`` (``jasna.cli_modi``)."""
 
 from __future__ import annotations

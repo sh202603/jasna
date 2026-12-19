@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: the settings tag names what a converted LTX transformer was made from."""
 
 from __future__ import annotations

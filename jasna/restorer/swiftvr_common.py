@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Import-light helpers shared by the SwiftVR secondary restoration paths.
 
 Argument registration (``--swiftvr-*``) and path resolution for

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """+modi: a temporal x2 restorer for the windows of an LTX job's compose pass
 (``--secondary-restoration swiftvr-inline`` or ``swiftvr-distill`` with an LTX model).
 

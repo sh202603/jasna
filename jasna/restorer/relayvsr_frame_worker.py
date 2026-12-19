@@ -1,5 +1,5 @@
-# SPDX-FileCopyrightText: 2026 sh202603
-# SPDX-License-Identifier: AGPL-3.0
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
 """
 Persistent RelayVSR worker for whole frames: runs inside the RelayVSR venv (NOT
 the jasna venv), spawned by ``jasna.upscale.relayvsr.RelayvsrWorker`` for

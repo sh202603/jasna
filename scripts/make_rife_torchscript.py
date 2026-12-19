@@ -1,4 +1,7 @@
 #!/usr/bin/env python
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 r"""Convert a Practical-RIFE model into a TorchScript checkpoint for jasna's
 frame-generation backend (``--frame-gen``).
 

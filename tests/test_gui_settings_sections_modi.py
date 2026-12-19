@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """modi-only settings panel tests: the modi widgets (RTX strength / high bitrate, FP8 recon,
 frame generation, video backend) are on the real panel and round-trip their values.
 

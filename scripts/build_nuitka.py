@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Nuitka standalone build for the +modi fork -> dist_nuitka/jasna/.
 
 Strategy: only jasna's own code is compiled by Nuitka; every third-party

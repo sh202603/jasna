@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Smoothed crop view for geometry-sensitive secondary restorers.
 
 ``prepare_crops_for_restoration`` places every frame's crop in the centre of

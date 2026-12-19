@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 # IC-LoRA (v2v) training on an LTX-2.3 checkpoint with Musubi Tuner (LTX-2 fork): the recipe behind
 # docs/en/ltx_lora_training.md. Rank 32, constant LR 1e-4, adamw8bit, fp8 base weights, 36 blocks swapped to
 # host RAM (H2D only), bounded activation offload, 2 data loader workers, validation every 250 steps.

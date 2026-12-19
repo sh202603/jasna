@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: sh202603 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """``--secondary-restoration swiftvr-inline`` / ``swiftvr-distill`` with an LTX model
 (``jasna/ltx/window_restorer.py``): the compose pass hands each decoded window, whole and
 once, to the x2 restorer, without the frames that never reach the
