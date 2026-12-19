@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Log panel - collapsible bottom section for processing logs."""
 
 from collections import deque
@@ -135,8 +138,10 @@ class LogPanel(ctk.CTkFrame):
         self._log_text._textbox.insert("end", message + "\n", "message")
         
     def _on_export(self):
-        from tkinter import filedialog
-        filepath = filedialog.asksaveasfilename(
+        from jasna.gui.file_dialogs import ask_save_file
+
+        filepath = ask_save_file(
+            parent=self,
             defaultextension=".txt",
             filetypes=[("Text files", "*.txt")],
         )

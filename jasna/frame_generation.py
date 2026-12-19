@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Frame generation: frames made between each pair of finished frames, right before the encoder.
 
 Upstream (v0.12.2) generates one frame at each midpoint with NVIDIA RTX Video Frame Generation

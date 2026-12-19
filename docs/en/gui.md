@@ -58,7 +58,8 @@ models slowly, and it warns you at startup.
 - **▶** (start) continues a paused queue from its pending items. Finished items
   stay finished. After the queue finishes, press ▶ to process everything again
   with your current settings.
-- **Ⅱ** pauses LTX and most range jobs and saves progress. Press **▶** to continue.
+- **Ⅱ** pauses LTX and most range jobs. Press **▶** to continue.
+  If you pause during [step 4 of LTX](models.md#pause-and-continue), the confirmation shows which part will restart.
   If the video, settings or Jasna version changed, Jasna asks before it starts
   over (set a fixed answer with **Outdated Progress** in the **Output** tab,
   Advanced view).
@@ -82,9 +83,12 @@ models slowly, and it warns you at startup.
 - **Same as input** saves each result next to its original file.
 - Type a folder path or use the folder button to save somewhere else. This
   turns off **Same as input**. Click **Same as input** to turn it back on.
-- **Output pattern** sets the output name. `{original}` is the input file
-  name. If a name would overwrite another file, the queue items are marked at
-  once.
+- **Default output pattern** under the queue sets the filename. `{original}`
+  stands for the input name without its extension.
+- To give a preset its own names, enter a **Preset filename pattern** in
+  **Output** and save the preset. For example, `{original}_good.mp4` turns
+  `Sample 1.mkv` into `Sample 1_good.mp4`. Leave the field blank to use the
+  queue default. The queue marks files whose output already exists.
 - **File Conflict** (in the **Output** tab) decides what to do when the
   output file already exists: **Auto-Rename** (default), **Overwrite** or
   **Skip**.
@@ -108,7 +112,8 @@ Each video in the queue has its own preset menu. **Current settings** (the
 default) uses the settings panel. Pick a preset and that video uses the preset
 as last saved, whatever the panel shows, for example one video with LTX and the
 next with BasicVSR++. Right-click a video to set a preset for all pending
-videos. Output folder and name stay the same for the whole queue.
+videos. The output folder setting applies to the whole queue. To resume a
+paused job, keep the same output folder and filename pattern.
 
 ## Per-video settings
 

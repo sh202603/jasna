@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """GPU and system memory as Jasna's memory decisions see it: one reading of a GPU's memory, and every
 decision's log line in one format.
 
@@ -33,7 +36,7 @@ import torch
 
 from jasna import windows_gpu_memory
 from jasna.accelerator import is_amd_device, is_nvidia_device, linux_arm64
-from jasna.memory_costs import MIB
+from jasna.memory_costs import MIB, OFFLOADER_HEADROOM
 from jasna.os_utils import committable_bytes
 
 logger = logging.getLogger(__name__)
@@ -143,6 +146,12 @@ def read_gpu_memory_beside(device: torch.device, hidden: int) -> GpuReading:
     return _spark_memory(device, total) or GpuReading(
         total, view, budget_left=_windows_budget_left(device), hidden=hidden
     )
+
+
+def gpu_runs_low(reading: GpuReading) -> bool:
+    """Whether the whole card has less than ``OFFLOADER_HEADROOM`` free in ``reading``: from there a pass moves
+    what it keeps on the GPU for later to RAM."""
+    return reading.usable < OFFLOADER_HEADROOM.bytes
 
 
 def device_free_bytes(device: torch.device) -> int:
@@ -300,11 +309,20 @@ class _MemoryLog:
 
     def log(self, record: MemoryRecord) -> None:
         key = (record.kind, record.name)
-        if record_changed(self._logged.get(key), record):
+        changed = record_changed(self._logged.get(key), record)
+        if changed:
             self._logged[key] = record
-            logger.info(format_record(record))
-        else:
-            logger.debug(format_record(record))
+        self._write(record, logging.INFO if changed else logging.DEBUG)
+
+    def log_per_track(self, record: MemoryRecord, limited: bool) -> None:
+        key = (record.kind, record.name)
+        first_limited = limited and key not in self._logged
+        if first_limited:
+            self._logged[key] = record
+        self._write(record, logging.INFO if first_limited else logging.DEBUG)
+
+    def _write(self, record: MemoryRecord, level: int) -> None:
+        logger.log(level, format_record(record))
         if record.kind == "decision" and self.plan_check is not None:
             checked = self.plan_check(record)
             if checked is not None:
@@ -320,6 +338,12 @@ _log = _MemoryLog()
 
 def log_memory_decision(name: str, outcome: Value, **inputs: Value) -> None:
     _log.log(MemoryRecord("decision", name, tuple(inputs.items()), outcome))
+
+
+def log_per_track_memory_decision(name: str, outcome: Value, *, limited: bool, **inputs: Value) -> None:
+    """A decision taken for every track, with inputs that differ each time: at info for the first one of a job
+    that memory ``limited``, else at debug, so the info log of a long job says once that memory limits it."""
+    _log.log_per_track(MemoryRecord("decision", name, tuple(inputs.items()), outcome), limited)
 
 
 def log_memory_check(name: str, outcome: Value, **inputs: Value) -> None:

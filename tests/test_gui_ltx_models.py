@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -65,7 +68,7 @@ def test_names_and_menu_entries_mark_the_older_v1_models(model, previous, v1, gu
     gui_language("en")
 
     assert ltx_model_name(model, previous).endswith(" v1)") is v1
-    assert (" v1" in ltx_model_option(model, previous)) is v1
+    assert ltx_model_option(model, previous).startswith("v1 " if v1 else "v2 ")
 
 
 def test_the_older_standard_model_is_not_offered_as_the_recommended_one(gui_language) -> None:
@@ -486,10 +489,10 @@ def test_every_model_option_has_a_tooltip(tk_root, tmp_path, monkeypatch) -> Non
 
     for key, card in section._cards.items():
         assert card.radio in tips[t(f"tip_model_{key}")]
-    menu_tip = next(text for text, owners in tips.items() if section._ltx_model in owners)
-    for model in model_files.LTX_MODELS:
-        for previous in (False, True):
-            assert ltx_model_tooltip(model, previous) in menu_tip
+    assert section._ltx_model not in tips[widgets.get_tooltip("ltx_model")]
+    assert section._ltx_model_tooltip._text == ltx_model_tooltip(LTX_DEFAULT_MODEL, False)
+    _pick_ltx_model(section, "distilled4_v1")
+    assert section._ltx_model_tooltip._text == ltx_model_tooltip("distilled4", True)
     assert section._new_seed_btn in tips[t("tip_ltx_new_seed")]
     for key in ("ltx_seed", "ltx_fast", "ltx_large_canvas", "ltx_overlap", "ltx_trial"):
         assert section._widgets[key] in tips[widgets.get_tooltip(key)]

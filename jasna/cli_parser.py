@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """The ``jasna`` command line: options, their defaults and help (``jasna.cli_help``)."""
 
 import argparse
@@ -102,6 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--scan-output", type=str, default=None, help=CLI_HELP["scan_output"])
+    parser.add_argument("--scan-interval", type=float, metavar="SECONDS", help=CLI_HELP["scan_interval"])
     parser.add_argument(
         "--working-directory",
         type=str,

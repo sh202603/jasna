@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 import logging
@@ -5,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,6 +28,7 @@ from jasna.media.container_utils import MOV_SUFFIXES
 from jasna.media.encoder_options import EncoderSpec, nvenc_vram_bytes, resolve_encoder_options
 from jasna.media.encoder_settings import require_encodable_size
 from jasna.media.probe import UnsupportedVideoError, VideoMetadata, restoration_metadata
+from jasna.media.video_decoder import start_decoder_log
 from jasna.media.video_encoder import VideoEncoder, require_output_file_type
 from jasna.media.y4m import (
     STDOUT_OUTPUT,
@@ -435,12 +440,16 @@ class Pipeline:
         plan.log()
         return plan.check
 
-    def _memory_plan(self, metadata) -> MemoryPlan:
+    def _memory_plan(self, metadata, upscaled=None) -> MemoryPlan:
         """The job's memory plan, from the reading LTX's 768 px decision took when the job has LTX work,
-        else from one taken now."""
+        else from one taken now. +modi: after an upscale that ran first (``upscaled``, ``_upscale_first``)
+        the passes read the upscaled frames and no upscaler runs beside them, so the plan counts those."""
         models = job_models(self.config.restoration_model_name, self.segments)
+        config, read = self.config, metadata
+        if upscaled is not None:
+            config, read = replace(self.config, upscale_model="none", upscale_order="after"), upscaled.metadata
         return job_memory_plan(
-            self.config, models, source_size=(int(metadata.video_width), int(metadata.video_height)),
+            config, models, source_size=(int(read.video_width), int(read.video_height)),
             reading=self._ltx.reading if "ltx" in models else read_gpu_memory(self.device), ram=read_ram(),
             video_encoder_bytes=self._video_encoder_plan_bytes(metadata),
         )
@@ -616,6 +625,7 @@ class Pipeline:
             work_dir=self.config.working_dir or self.output_video.parent,
             resume_dir=resume_dir,
             progress_callback=self.progress_callback,
+            decode_grant=self._memory_plan(metadata, upscaled).grants["decode budget"].size,
             scan_frames=None if upscaled is None else source_frames,
         )
         self._log_memory_at_end()
@@ -688,6 +698,7 @@ class Pipeline:
         programs on that GPU, so it tells whether the settings fit on a card."""
         startup_timing.log_first_job()
         start_memory_log()
+        start_decoder_log()
         log_process_memory("app at job start")
         _log_gpu_at_job_start(self.device)
         _log_memory_at_job_start(self.device)

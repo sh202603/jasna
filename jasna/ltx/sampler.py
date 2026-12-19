@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """The LTX restoration transformer and its fused-chain sampler.
 
 A track's windows are denoised in lockstep: every step runs all windows through each
@@ -18,10 +21,14 @@ from collections.abc import Callable, Collection, Sequence
 from contextlib import ExitStack, closing
 from pathlib import Path
 
+import psutil
 import torch
 
 from jasna._frozen import is_frozen
-from jasna.gpu_memory import GpuReading, allocatable_bytes, gpu_refused_allocation, log_memory_decision, warn_over_windows_budget
+from jasna.gpu_memory import (
+    GpuReading, allocatable_bytes, gpu_refused_allocation, log_memory_decision, log_per_track_memory_decision,
+    warn_over_windows_budget,
+)
 from jasna.ltx import transformer as T
 from jasna.ltx.blocks import BlockStore, OpaqueBlockStore, gpu_refused_resident_blocks
 from jasna.ltx.host_tensors import read_host_tensors, zero_tensors
@@ -62,6 +69,13 @@ def fewest_resident_blocks(sizes: list[int], host_bytes: int) -> int:
             return index + 1
         streamed += sizes[index]
     return 0
+
+
+def host_bytes_needed(sizes: list[int], resident: int, platform: str) -> int:
+    """What loading the blocks with ``resident`` of them on the GPU takes from the RAM the system can
+    still give: the streamed ones, and on Windows the resident ones too, since Windows counts GPU
+    memory against its commit (#1038)."""
+    return sum(sizes) if platform == "win32" else sum(sizes[resident:])
 
 
 def resident_after_refusal(refused: int, fits_now: int) -> int:
@@ -160,18 +174,26 @@ def _load_blocks(reader, names: list[dict[str, str]], device: torch.device, size
     system can still commit."""
     store = OpaqueBlockStore if _opaque_blocks(reader) else BlockStore
     resident = resident_that_fits()
+    paging_warned = False
     while True:
         ram_left = committable_bytes()
         budget = stream_budget(ram_left, sys.platform)
         fewest = fewest_resident_blocks(sizes, budget)
         log_memory_decision("streamed blocks ram", f"at least {fewest}/{len(sizes)} resident", ram_left=ram_left,
                             budget=budget, blocks=sum(sizes))
-        if resident < fewest:
-            missing = sum(sizes[resident:]) - budget
+        missing = host_bytes_needed(sizes, resident, sys.platform) - budget
+        if missing > 0:
             page_file = ", increase the Windows page file," if sys.platform == "win32" else ""
             raise NotEnoughRamError(
                 f"LTX needs {math.ceil(missing / 2**30 * 10) / 10:.1f} GB more free RAM to load the model. "
                 f"Close other programs{page_file} or free GPU memory and try again")
+        streamed, ram_free = sum(sizes[resident:]), psutil.virtual_memory().available
+        if streamed > ram_free and not paging_warned:
+            # The commit check above passes on a page file alone; blocks that land there take minutes to load.
+            paging_warned = True
+            logger.warning(
+                "LTX keeps %.1f GB of the model in RAM but only %.1f GB of RAM is free: this step will be very "
+                "slow. Close other programs", streamed / 2**30, ram_free / 2**30)
         try:
             return store.from_reader(reader, names, device, resident=resident)
         except Exception as error:
@@ -311,8 +333,11 @@ class LtxTransformer:
         cached = torch.cuda.memory_reserved(self.device) - torch.cuda.memory_allocated(self.device)
         budget = 0 if self._low_memory else reading.usable + cached
         groups = window_groups(tokens, budget, stg=bool(self.stg_scale))
-        log_memory_decision("window groups", "+".join(str(len(group)) for group in groups), **reading.figures(),
-                            cached=cached, stg=bool(self.stg_scale), windows=str(len(tokens)), tokens=str(max(tokens)))
+        log_per_track_memory_decision(
+            "window groups", "+".join(str(len(group)) for group in groups), limited=len(groups) > 1,
+            **reading.figures(), cached=cached, stg=bool(self.stg_scale), windows=str(len(tokens)),
+            tokens=str(max(tokens)),
+        )
         return groups
 
     @torch.inference_mode()

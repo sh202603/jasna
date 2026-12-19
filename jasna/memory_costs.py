@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """The memory cost table: the sizes, reserves and shares Jasna's VRAM and RAM decisions take, each
 with its provenance, so a figure a card was measured on reads apart from one nothing backs yet."""
 
@@ -45,6 +48,14 @@ class Share:
     @property
     def fraction(self) -> float:
         return self.numerator / self.denominator
+
+
+@dataclass(frozen=True)
+class Count:
+    """A number of events a memory decision waits for and where it comes from."""
+
+    value: int
+    provenance: Provenance
 
 
 @dataclass(frozen=True)
@@ -177,6 +188,49 @@ still leave every later decode one tile, no tile layout changes, and each frame 
 canvases. From it on, an allocator's cached blocks stay cached between decodes: freeing them could
 change neither."""
 
+VIDEO_DECODER_SURFACES = Count(21, Provenance(
+    "assumed",
+    "VALI's NVDEC options: 20 surfaces plus one extra frame, each an 8-bit NV12 frame of the video; not measured, "
+    "and the FFmpeg GPU decoder was not checked",
+))
+"""Frames the GPU video decoder keeps while it reads a video."""
+
+
+def video_decoder_vram(width: int, height: int) -> Cost:
+    """VRAM the GPU video decoder holds reading a ``width`` x ``height`` video."""
+    return Cost(VIDEO_DECODER_SURFACES.value * width * height * 3 // 2, VIDEO_DECODER_SURFACES.provenance)
+
+
+READER_BATCHES_IN_FLIGHT = Count(3, Provenance(
+    "derived", "video_decoder.BatchPrefetcher: one batch queued, one being decoded, one in the compose frame loop",
+))
+ENCODER_FRAMES_IN_FLIGHT = Count(12, Provenance(
+    "derived", "video_encoder: ENCODE_BUFFER_SIZE (8) frames queued plus the 4 its EncodeOrder holds back",
+))
+
+
+def compose_frames_in_flight(source: tuple[int, int], output: tuple[int, int], batch_size: int) -> Cost:
+    """RGB frames the compose pass holds on the GPU between its video reader (``batch_size`` frames a batch of the
+    ``source`` size) and the video encoder's queue (frames of the ``output`` size), at most."""
+    source_frame, output_frame = source[0] * source[1] * 3, output[0] * output[1] * 3
+    return Cost(
+        READER_BATCHES_IN_FLIGHT.value * batch_size * source_frame + ENCODER_FRAMES_IN_FLIGHT.value * output_frame,
+        Provenance("derived", "READER_BATCHES_IN_FLIGHT and ENCODER_FRAMES_IN_FLIGHT uint8 RGB frames"),
+    )
+
+
+_COMPOSE_EFFECTS = Provenance(
+    "assumed",
+    "#997 (8 GB, 4K, 2026-12-14): the compose side took 2785 MiB after the first decode budget, ~500 MiB beyond "
+    "the encoder, video decoder and frames in flight figures, for frame generation and RTX Super Resolution "
+    "together; split evenly, neither measured alone",
+)
+FRAME_GENERATION_VRAM = Cost(256 * MIB, _COMPOSE_EFFECTS)
+"""VRAM frame generation holds beside the video encoder."""
+
+SUPER_RESOLUTION_VRAM = Cost(256 * MIB, _COMPOSE_EFFECTS)
+"""VRAM RTX Super Resolution of LTX windows holds in the compose pass."""
+
 SEED_PREVIEW_DECODE_HEADROOM = Cost(2 * GIB, Provenance("assumed", "no measurement behind it"))
 """VRAM a seed preview wants free beyond its decode budget to keep the transformer loaded."""
 
@@ -193,6 +247,20 @@ REFUSAL_RETRY_SHARE = Share(3, 4, Provenance(
 ))
 """What a decode budget or a count of resident transformer blocks keeps on a retry after the GPU
 refused an allocation."""
+
+DECODE_SHARE_RAISE_AFTER = Count(4, Provenance(
+    "derived",
+    "one share step lower gives a 121-frame 512 px window 25-72 % more tiled pixels wherever it changes the "
+    "tile layout (LTX 2.5 decoder, budgets 2.2-9 GiB, 2026-12-15); a refused raise wastes at most one "
+    "window's decode, so trying one every 4 windows costs at most 25 % (#997)",
+))
+"""Windows on the same canvas before its decode budget share first goes back up one step."""
+
+DECODE_SHARE_MAX_DOUBLINGS = Count(2, Provenance(
+    "assumed",
+    "wait 4, then 8, then at most 16 windows between raises to limit repeated retries without leaving "
+    "a canvas in small tiles for hundreds of windows after temporary memory pressure (#997)",
+))
 
 PAGE_LOCK_RAM_SHARE = Share(1, 2, Provenance(
     "assumed", "Windows refuses to page-lock much more than about half the RAM (#495); the cap was not measured",
@@ -212,7 +280,8 @@ def page_lock_budget(ram: int) -> int:
 
 
 OFFLOADER_HEADROOM = Cost(750 * MIB, Provenance("assumed", "no measurement behind it"))
-"""VRAM under the card's size from which a restoration pass moves its held frames and crops to RAM."""
+"""VRAM under the card's size from which a restoration pass moves its held frames and crops to RAM, and the LTX
+encode pass its window pixels."""
 
 SCAN_VRAM_RESERVE = Cost(750 * MIB, Provenance("assumed", "no measurement behind it"))
 """Free VRAM the Segment Editor's mosaic scan leaves on the card: under it, the scan keeps its masks

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -53,7 +56,7 @@ class InteractiveImageRestoreDialog(ctk.CTkToplevel):
         self._paths = [Path(p) for p in image_paths]
         self._settings = settings
         self._output_folder = output_folder
-        self._output_pattern = output_pattern
+        self._output_pattern = settings.output_pattern or output_pattern
         self._on_log = on_log
 
         self._index = 0

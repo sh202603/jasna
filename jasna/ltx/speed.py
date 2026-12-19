@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """LTX speed learned from finished runs, so a later run knows its time left once it is planned.
 
 A profile (one JSON file) maps a key (Jasna version, GPU, transformer file, decode
@@ -116,6 +119,7 @@ class PassTiming:
     units: int = 0
     warm_seconds: float = 0.0
     warm_frames: int = 0
+    skipped_frames: int = 0
     waited_seconds: float = 0.0
     windows: list[tuple[int, int, float]] = field(default_factory=list)
     steps: list[tuple[int, int, float]] = field(default_factory=list)
@@ -288,6 +292,8 @@ def learned_rates(timings: dict[str, PassTiming], work: Work, known: dict[str, f
     if "encode" in timings:
         rates.update(learned_graph_loads(timings["encode"], {**known, **rates}, known))
     for stage, timing in timings.items():
+        if timing.skipped_frames:
+            continue
         merged = {**known, **rates}
         units = work.units(stage)
         if all(name in merged for name in units):
@@ -331,6 +337,8 @@ def run_summary(
             if blocks is not None:
                 parts.append(f"blocks {blocks[0]}/{blocks[1]} resident")
         else:
+            if timing.skipped_frames:
+                parts.append(f"{timing.skipped_frames} frames skipped")
             if timing.warm_seconds > 0:
                 parts.append(f"{timing.warm_frames / timing.warm_seconds:.1f} frames/s")
             decode = "decode " if stage == "compose" else ""

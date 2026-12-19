@@ -86,20 +86,36 @@ The `--ltx-*` options need an LTX model: `--restoration-model-name ltx-basic`, `
 
 ### Find mosaics without restoring
 
-`--scan-output` only looks for mosaics and writes where they are to a JSON file;
-nothing is restored. It checks one frame a second with your detection model and
-`--detection-score-threshold`.
+`--scan-output` writes mosaic times and positions to JSON without restoring
+the video. It uses your detection model and `--detection-score-threshold`.
+By default, it checks one frame per second. For brief appearances, try
+`--scan-interval 0.25` to check every quarter second or `0` to check every frame.
 
 ```bash
-jasna --input video.mp4 --scan-output video.scan.json
+jasna --input video.mp4 --scan-output video.scan.json --scan-interval 0.25
 ```
+
+`--scan-interval` only works with `--scan-output`. Jasna rounds the interval
+to the nearest whole number of frames (at least one) for each video.
+The JSON field `interval` gives the resulting interval in seconds.
 
 The file holds `jasna` (version), `input`, `duration`, `fps`, `width`, `height`,
 `detection_model`, `detection_score_threshold`, `interval` (seconds between
 checks), `samples` (each checked frame: time `t`, best `score`, and `size` of its
 biggest mosaic as a share of the video height, one eye's height for VR) and `ranges` (`start` and `end` in
-seconds, as `--segments` takes them, and `max_size`). Samples below the threshold
-are kept, so you can try another threshold without scanning again.
+seconds, as `--segments` takes them, and `max_size`). Every sample keeps its
+`score`, so you can try a higher threshold without scanning again. `size` and
+`boxes` only count mosaics above the scan's `detection_score_threshold`, so scan
+again to try a lower one.
+
+Samples with detections also have `boxes`, ordered by longest side, largest
+first. Each box is `[left, top, width, height]` as fractions of the full
+frame, including both eyes in VR. The boxes come from a 160×90 scan mask,
+so positions are approximate and touching areas can share a box.
+
+```json
+{"t": 13.013, "score": 0.93, "size": 0.2, "boxes": [[0.4, 0.5, 0.1, 0.2]]}
+```
 
 With a folder as `--input`, `--scan-output` is a folder that gets one
 `<video name>.scan.json` per video; images are skipped. Not with `--output` or

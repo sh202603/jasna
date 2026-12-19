@@ -46,10 +46,13 @@ LTX 和静态图片修复功能供支持者使用。
 - NVIDIA：你的 GPU 在 NVIDIA 的 [GPU 表格](https://developer.nvidia.com/cuda/gpus)
   中需要计算能力 7.5 或更高。A100、H100、B200 等数据中心 GPU 无法使用。
 - AMD：见下表。支持 UNet 4x 二次修复。
+- CPU：需要支持 AES 指令（AES-NI）。近十年的 CPU 基本都支持。在虚拟机中，请把 CPU 类型
+  设为 `host`。
 - 磁盘格式：Windows 用 NTFS；Linux 用 ext4、Btrfs、XFS 或 ZFS。不支持网络磁盘。请使用
   固态硬盘（SSD）；在机械硬盘（HDD）上 Jasna 启动和加载模型都很慢。
 - LTX 支持 NVIDIA GTX 16 系列（非常慢）、RTX、DGX Spark 和 AMD Radeon RX 7000/9000。
-  AMD 核显尚未测试。至少需要 6 GB 显存和 16 GB 内存。Linux 上需要 5.8 或更新的内核。见
+  AMD 核显尚未测试。至少需要 6 GB 显存和 16 GB 内存。Linux 上需要 5.8 或更新的内核。
+  WSL2 下的 LTX 仅对 NVIDIA 显卡提供实验性支持。见
   [LTX 需要什么](docs/zh/models.md#ltx-需要什么)。
 
 | AMD 显卡 | Jasna | LTX |
@@ -79,15 +82,18 @@ LTX 和静态图片修复功能供支持者使用。
 
 - **BasicVSR++** 免费、速度快，建议先试用它。
 - **LTX** 细节更多，但耗时更长。支持者可以用它修复全部马赛克，也可以只修复较大的马赛克。
+  建议先用 [**v2 标准画质**](docs/zh/models.md#ltx-选项)。
 - **试用模式** 可以免费测试 LTX 的速度，不会修复视频。
 
 [比较模型和处理时间](docs/zh/models.md#需要多长时间) · [LTX 需要什么](docs/zh/models.md#ltx-需要什么)
 
 ## Jasna 能做什么
 
-- [手动选择修复区间](docs/zh/segments.md)，或自动查找有马赛克的场景。
-- [将视频加入队列](docs/zh/gui.md#队列)，为每个视频选择预设。
-- 处理较长的 LTX 任务时，可以[暂停后继续](docs/zh/models.md#暂停与继续)。
+- [手动选择修复区间](docs/zh/segments.md)、[只扫描所选区间](docs/zh/segments.md#马赛克扫描)，或[自动查找有马赛克的场景](docs/zh/segments.md#只修复有马赛克的场景)。
+  长时间没有马赛克的片段可以直接复制，保留原始画质。
+- 用 `--scan-output` [将马赛克出现的时间和边界框导出为 JSON](docs/zh/cli.md#只查找马赛克不修复)，用 `--scan-interval` 设置检查间隔。
+- [将视频加入队列](docs/zh/gui.md#队列)，为每个视频选择预设。每个预设都可以保存自己的[文件名模板](docs/zh/gui.md#输出设置)。
+- 处理较长的 LTX 任务时，可以[暂停后继续](docs/zh/models.md#暂停与继续)。处理整个视频时，如果在第 4 步暂停，继续时会重做第 4 步。
 - [放大、锐化或调色](docs/zh/advanced_processing.md)，也可以跳过马赛克修复。
 - 使用 RTX 40 或 50 系列显卡[将帧率加倍](docs/zh/gui.md#补帧)，让动作更流畅。
 - 修复 [VR180 视频](docs/zh/vr180.md)和[静态图片](docs/zh/models.md#静态图片修复sd-15)。

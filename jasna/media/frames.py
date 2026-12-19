@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Decoded frame batches of a video file and the writer finished frames go to."""
 
 from __future__ import annotations
@@ -5,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Protocol
 
@@ -16,6 +20,19 @@ FrameBatches = Iterator[tuple[torch.Tensor, list[int]]]
 
 
 FrameSource = Callable[[], FrameBatches]
+
+
+@dataclass(frozen=True)
+class SeekableFrames:
+    """Whole video, optionally starting at an exact presentation timestamp. ``keyframe_before``
+    gives the pts of the keyframe a read from a pts starts decoding at."""
+
+    from_pts: Callable[[int | None], FrameBatches]
+    time_base: Fraction
+    keyframe_before: Callable[[int], int]
+
+    def __call__(self) -> FrameBatches:
+        return self.from_pts(None)
 
 
 @dataclass(frozen=True)
@@ -88,7 +105,7 @@ def video_frames(
     frames of the span ``cut`` (every frame to the end when None)."""
     from jasna.media.video_decoder import VideoReader
 
-    def frames() -> FrameBatches:
+    def frames(start_pts: int | None = None) -> FrameBatches:
         with VideoReader(
             str(path),
             batch_size,
@@ -98,6 +115,15 @@ def video_frames(
             decode_backend=decode_backend,
             deinterlace=deinterlace,
         ) as reader:
-            yield from frames_in_span(reader.frames(seek_ts), cut)
+            seconds = seek_ts if start_pts is None else float((start_pts - reader.start_pts) * metadata.time_base)
+            yield from frames_in_span(reader.frames(seconds), cut)
 
+    def keyframe_before(target_pts: int) -> int:
+        from jasna.media.container_utils import keyframe_pts_before
+
+        return keyframe_pts_before(str(path), target_pts)
+
+    # A seek lands on a coded frame, which can be one field off at double rate.
+    if seek_ts is None and cut is None and not metadata.field_rate:
+        return SeekableFrames(frames, metadata.time_base, keyframe_before)
     return frames

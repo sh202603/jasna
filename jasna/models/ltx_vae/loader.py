@@ -16,12 +16,13 @@ from torch import nn
 from torch.overrides import TorchFunctionMode
 
 from jasna.accelerator import KernelBackend, has_fast_fp16, is_geforce_rtx_20, kernel_backend
-from jasna.gpu_memory import gpu_refused_allocation, reserving_at_most
+from jasna.gpu_memory import gpu_refused_allocation, log_memory_decision, reserving_at_most
 from jasna.ltx.host_tensors import read_host_tensors, zero_tensors
 from jasna.ltx.kernel_policy import gpu_architecture
 from jasna.ltx.model_files import open_tensors
 from jasna.memory_costs import DECODE_TILE_SAFETY, REFUSAL_RETRY_SHARE
 from jasna.models.ltx_vae.conv_video_decoder import ConvVideoDecoder, compile_conv_video_decoder, decode_window
+from jasna.models.ltx_vae.diffusion_tiling import decode_share_after
 from jasna.models.ltx_vae.diffusion_video_decoder import DiffusionVideoDecoder
 from jasna.models.ltx_vae.tiling import TileSizeConfig
 from jasna.models.ltx_vae.transformer import compile_diffusion_blocks, decoder_kernels, use_kernels
@@ -356,13 +357,14 @@ def decode_latent(
     The decoder computes in its own dtype; the pixels come back in ``latent``'s. The tile layout
     is chosen from ``free_bytes`` (activation budget); when even the minimum tile does not fit,
     the window decodes in the smallest tiles anyway (#973: on Windows the driver can lend system
-    memory, slowly). When the GPU still runs out of memory (on Windows it can refuse
-    part of what it reports free), the window decodes again with the same noise in the tiles
-    of a quarter less budget, until it refused the smallest tiles with no tile fitting (#839); the
-    decoder's later windows keep that smaller share of their budgets, so a GPU that needs more
-    than the tile estimate pays for it once. With ``limit_cache`` (another process works on the GPU
-    beside the decode) and a tile layout that fits, this process's allocator caches at most the
-    budget less ``DECODE_TILE_SAFETY``, which stays free for the other process.
+    memory, slowly). After an allocation failure, restore the generator state and reduce the tile
+    budget in steps of a quarter (#839). Each step lowers the share used to plan later windows
+    on this canvas until clean decodes on the same canvas raise it again (``decode_share_after``, #997).
+
+    With ``limit_cache`` the allocator leaves ``DECODE_TILE_SAFETY`` for the other process whenever
+    the smallest tiles fit the full window budget, even if they exceed the lowered share. If the
+    limit refuses those tiles too, try them once without it (#1021); no share avoids that try, so
+    it lowers none.
     """
     if isinstance(decoder, ConvVideoDecoder):
         weight = decoder.conv_in.conv.weight
@@ -372,33 +374,54 @@ def decode_latent(
     scale = decoder.video_downscale_factors
     pixels = (frames - 1) * scale.time + 1, height * scale.height, width * scale.width
     noise = generator.get_state() if generator is not None else None
-    free_bytes = int(free_bytes * decoder.budget_share)
-    tiling = _decode_tiling(decoder, pixels, free_bytes)
+    cache_limit = free_bytes - DECODE_TILE_SAFETY.bytes
+    canvas = pixels[1:]
+    share = decoder.budget_shares[canvas]
+    tile_budget = int(free_bytes * share.fraction)
+    tiling = _decode_tiling(decoder, pixels, tile_budget)
+    if (limit_cache and tiling is None and tile_budget < free_bytes
+            and _decode_tiling(decoder, pixels, free_bytes) is not None):
+        tiling = decoder.smallest_tiling_config()
     limited = limit_cache and tiling is not None
     tiling = tiling or _over_budget_tiling(decoder, pixels)
     fp16_sums = latent.is_cuda and is_geforce_rtx_20(
         torch.cuda.get_device_name(latent.device), torch.cuda.get_device_capability(latent.device))
     fp32 = not has_fast_fp16(latent.device)
+    budget_steps = 0
     while True:
-        cache = (reserving_at_most(latent.device, free_bytes - DECODE_TILE_SAFETY.bytes) if limited
-                 else contextlib.nullcontext())
+        cache = reserving_at_most(latent.device, cache_limit) if limited else contextlib.nullcontext()
         try:
             with cublas_fp16_sums(fp16_sums), fp32_math(fp32), cache:
-                return _decode_in_tiles(decoder, latent, pixels, tiling, generator)
+                video = _decode_in_tiles(decoder, latent, pixels, tiling, generator)
+            break
         except (torch.OutOfMemoryError, torch.AcceleratorError) as refused:
             if not gpu_refused_allocation(refused):
                 raise
-            free_bytes = REFUSAL_RETRY_SHARE.of(free_bytes)
-            decoder.budget_share *= REFUSAL_RETRY_SHARE.fraction
-            planned = _decode_tiling(decoder, pixels, free_bytes)
-            limited = limited and planned is not None
-            if planned is None and tiling == decoder.smallest_tiling_config():
-                raise refused from None
-            tiling = planned or _over_budget_tiling(decoder, pixels)
-            logger.warning("LTX decode ran out of GPU memory; decoding again in smaller tiles")
+            smallest = decoder.smallest_tiling_config()
+            if tiling == smallest:
+                if not limited:
+                    raise refused from None
+                limited = False
+                logger.warning("LTX could not allocate the smallest tiles. Retrying once without the cache limit.")
+            else:
+                # The same tiles under the same limit can hit the same allocation failure.
+                while True:
+                    budget_steps += 1
+                    tile_budget = REFUSAL_RETRY_SHARE.of(tile_budget)
+                    planned = _decode_tiling(decoder, pixels, tile_budget)
+                    if not limited or planned != tiling:
+                        break
+                tiling = planned or smallest
+                logger.warning("LTX could not allocate GPU memory. Retrying with a smaller tile budget.")
         _free_compile_garbage()
         if noise is not None:
             generator.set_state(noise)
+    updated = decode_share_after(share, budget_steps)
+    if updated.lowered != share.lowered:
+        log_memory_decision("decode share", f"{updated.fraction:.2f}", canvas=f"{canvas[0]}x{canvas[1]}",
+                            budget_steps=str(budget_steps), refused_windows=str(updated.refused_windows))
+    decoder.budget_shares[canvas] = updated
+    return video
 
 
 @contextlib.contextmanager

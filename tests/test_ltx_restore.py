@@ -1,12 +1,18 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import json
 import tempfile
 import threading
 import weakref
-from concurrent.futures import Future, ThreadPoolExecutor, wait as futures_wait
+from collections.abc import Collection
+from concurrent.futures import Executor, Future, ThreadPoolExecutor, wait as futures_wait
+from contextlib import nullcontext
 from pathlib import Path
 from dataclasses import replace
 from fractions import Fraction
 
+import numpy as np
 import pytest
 import torch
 
@@ -24,7 +30,7 @@ from jasna.ltx.model_files import LtxModelFiles
 from jasna.ltx.plan import plan_video
 from jasna.ltx.tracks import MAX_GAP
 from jasna.ltx.windows import WINDOW_HOP, Window, latent_frames, window_hop
-from jasna.memory_costs import ENCODE_GPU_RESERVE, GPU_WINDOWS_MIN_FREE
+from jasna.memory_costs import ENCODE_GPU_RESERVE, GIB, GPU_WINDOWS_MIN_FREE
 from jasna.os_utils import atomic_write
 from jasna.tensor_utils import half_dtype
 
@@ -35,7 +41,7 @@ REAL_BAR = ltx_progress.Progress.bar
 
 
 
-def _video(frames: int, mosaic: range, pts_step: int = 10) -> list[tuple[torch.Tensor, int]]:
+def _video(frames: int, mosaic: Collection[int], pts_step: int = 10) -> list[tuple[torch.Tensor, int]]:
     out = []
     for i in range(frames):
         frame = torch.zeros(3, 64, 64, dtype=torch.uint8)
@@ -109,7 +115,7 @@ def _restore_video(
         work_dir=tmp_path, resume_dir=_new_dir(tmp_path), speed_profile=tmp_path / "speed.json", progress=progress,
         cancel=threading.Event(), max_gap=MAX_GAP, min_duration=0, super_res=None, vr_projector=None, routing=routing,
         frame_numbers=TEN_PTS_PER_FRAME, scene_detection=True,
-        speed_key=speed.profile_key("Test GPU", "t", VAES, "free VRAM"), runtime=_runtime(),
+        speed_key=speed.profile_key("Test GPU", "t", VAES, "free VRAM"), runtime=_runtime(), decode_grant=1 << 50,
     )
 
 
@@ -138,12 +144,44 @@ def test_segment_batches_count_batches_from_each_segment_start():
     ]
 
 
-def test_a_whole_video_segment_passes_decoded_batches_through():
-    batches = list(_source(_video(10, range(0)))())
+@pytest.mark.parametrize("reader_batch", [1, 2, 4])
+def test_detection_batches_stay_the_same_when_the_reader_shrinks(reader_batch):
+    video = _video(10, range(0))
+    expected = _source(video, batch=4)()
     whole = ltx_spans.LtxSegment(*ltx_spans.WHOLE_VIDEO_PTS, seed=0)
-    out = list(ltx_spans.segment_batches(iter(batches), [whole], 4))
+    out = list(ltx_spans.segment_batches(_source(video, batch=reader_batch)(), [whole], 4))
     assert [owner for owner, _, _ in out] == [0, 0, 0]
-    assert all(torch.equal(frames, batch) and pts == batch_pts for (_, frames, pts), (batch, batch_pts) in zip(out, batches))
+    for (_, frames, pts), (batch, batch_pts) in zip(out, expected, strict=True):
+        assert torch.equal(frames, batch) and pts == batch_pts
+
+
+def test_detection_takes_the_reader_batches_when_joining_them_is_refused(monkeypatch):
+    video = _video(10, range(0))
+    reader = list(_source(video, batch=2)())
+
+    def refused(tensors, *args, **kwargs):
+        raise torch.OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr(torch, "cat", refused)
+    whole = ltx_spans.LtxSegment(*ltx_spans.WHOLE_VIDEO_PTS, seed=0)
+    out = list(ltx_spans.segment_batches(iter(reader), [whole], 4))
+
+    assert [(owner, pts) for owner, _, pts in out] == [(0, pts) for _, pts in reader]
+    for (_, frames, _), (batch, _) in zip(out, reader, strict=True):
+        assert torch.equal(frames, batch)
+
+
+def test_segment_slices_keep_smaller_reader_batches_without_copying():
+    video = _video(7, range(0))
+    batches = list(_source(video[:4])()) + list(_source(video, first=4, batch=2)())
+    segment = ltx_spans.LtxSegment(20, 70, seed=0)
+    out = list(ltx_spans.segment_slices(iter(batches), [segment]))
+    assert [(owner, pts) for owner, _, pts in out] == [
+        (None, [0, 10]), (0, [20, 30]), (0, [40, 50]), (0, [60]),
+    ]
+    assert [frame.data_ptr() for _, chunk, _ in out for frame in chunk] == [
+        frame.data_ptr() for batch, _ in batches for frame in batch
+    ]
 
 
 def test_a_segment_plans_the_same_wherever_decoding_starts(ltx_model_fakes):
@@ -395,6 +433,8 @@ class _WorkerDecodes:
         self._windows = windows
         self._sent = [threading.Event() for _ in range(windows)]
         self.running: int | None = None
+        self.answered = 0
+        self.budgets: list[int] = []
         self.readings_while_decoding = 0
         self.next_sent_before_frames_read: list[bool] = []
 
@@ -405,12 +445,14 @@ class _WorkerDecodes:
     def send(self, op, params, tensors):
         index = int(tensors[0])
         self.running = index
+        self.budgets.append(params["free_bytes"])
         self._sent[index].set()
         worker = self
 
         class Reply:
             def answered(self):
                 worker.running = None
+                worker.answered += 1
 
             def tensors(self):
                 if index + 1 < worker._windows:
@@ -420,31 +462,58 @@ class _WorkerDecodes:
         return Reply()
 
 
-def test_worker_decodes_the_next_window_while_the_last_frames_cross_the_pipe(tmp_path, monkeypatch):
-    """The next window goes to the worker before the last one's frames are read, its budget read
-    only once the last decode was answered, and windows still reach the frames in start order."""
+def _composed_in_worker(tmp_path, monkeypatch, worker: _WorkerDecodes, budget) -> list[int]:
+    """The first pixel of each of 19 frames composited from three windows starting at 0, 3 and 6 that ``worker``
+    decodes, the brightest window winning."""
     crop = CropFrame((0, 0, 4, 4), (4, 4), (0, 0, 0, 0))
     windows = tuple(Window(index, 0, start, 13, (crop,) * 13) for index, start in enumerate((0, 3, 6)))
-    plan = track_plan(windows)
     monkeypatch.setattr(
         compose_pass, "composite_frame", lambda source, candidates, *, feather, projector: torch.stack(
             [c.canvas for c in candidates]).max(0).values
     )
-    worker = _WorkerDecodes(len(windows))
     decodes, receives, latent_reads = (ThreadPoolExecutor(max_workers=1) for _ in range(3))
     composer = compose_pass._SegmentComposer(
-        [plan], inference.WorkerDecoder(worker), _window_latents(tmp_path, len(windows)), resume_files.LatentStore(tmp_path, "reference"), seed=0, feather=1,
-        budget=worker.free_bytes, device=torch.device("cpu"), bar=NullProgressBar(), decodes=decodes, receives=receives,
-        latent_reads=latent_reads, stream=None, super_res=None, projector=None,
+        [track_plan(windows)], inference.WorkerDecoder(worker), _window_latents(tmp_path, len(windows)),
+        resume_files.LatentStore(tmp_path, "reference"), seed=0, feather=1, budget=budget, device=torch.device("cpu"),
+        bar=NullProgressBar(), decodes=decodes, receives=receives, latent_reads=latent_reads, stream=None,
+        super_res=None, projector=None,
     )
     try:
-        out = [int(composer.frame(torch.zeros((3, 4, 4), dtype=torch.uint8))[0, 0, 0]) for _ in range(19)]
+        return [int(composer.frame(torch.zeros((3, 4, 4), dtype=torch.uint8))[0, 0, 0]) for _ in range(19)]
     finally:
         for executor in (decodes, receives, latent_reads):
             executor.shutdown()
+
+
+def test_worker_decodes_the_next_window_while_the_last_frames_cross_the_pipe(tmp_path, monkeypatch):
+    """The next window goes to the worker before the last one's frames are read, its budget read
+    only once the last decode was answered, and windows still reach the frames in start order."""
+    worker = _WorkerDecodes(3)
+
+    out = _composed_in_worker(tmp_path, monkeypatch, worker, worker.free_bytes)
+
     assert out == [0] * 3 + [1] * 3 + [2] * 13
     assert worker.next_sent_before_frames_read == [True, True]
     assert worker.readings_while_decoding == 0
+
+
+def test_each_window_decodes_with_a_reading_taken_after_the_last_decode_and_within_the_plan_grant(
+    tmp_path, monkeypatch, memory_records
+):
+    """#997, #1014: the first window was read before the video encoder and the frames in flight took their memory,
+    and decoded with it. Each window's budget is read once the window before it was decoded, and never exceeds what
+    the job's memory plan grants a decode beside those holders."""
+    worker = _WorkerDecodes(3)
+    free_after_decodes = [12 << 30, 7 << 30, 3 << 30]
+    monkeypatch.setattr(vram_budget, "read_gpu_memory", lambda device: gpu_reading(free_after_decodes[worker.answered]))
+
+    _composed_in_worker(tmp_path, monkeypatch, worker, vram_budget.free_vram_budget(torch.device("cpu"), 8 << 30))
+
+    assert worker.budgets == [8 << 30, 7 << 30, 3 << 30]
+    assert [(dict(record.inputs)["free"], dict(record.inputs)["plan"], record.outcome)
+            for record in memory_records("decode budget")] == [
+        (12 << 30, 8 << 30, 8 << 30), (7 << 30, 8 << 30, 7 << 30), (3 << 30, 8 << 30, 3 << 30)
+    ]
 
 
 class _FramesReadLater:
@@ -487,7 +556,7 @@ def test_compose_frees_each_host_window_on_the_thread_that_made_it(tmp_path, mon
     span = ltx_spans.LtxSpan(source, segments, _Writer)
     compose_pass.compose_span(
         span, [[plan]] * 2, inference.WorkerDecoder(Runtime()) if in_worker else None, [_window_latents(tmp_path, 3)] * 2,
-        [resume_files.LatentStore(tmp_path, "reference")] * 2, frame_h=64, batch_size=19, budget=lambda canvas: 0,
+        [resume_files.LatentStore(tmp_path, "reference")] * 2, frame_h=64, budget=lambda canvas: 0,
         device=torch.device("cpu"), bar=NullProgressBar(),
         cancel=threading.Event(), super_res=None, projector=None,
         decode_stream=None, frame_stream=None,
@@ -517,13 +586,68 @@ def test_compose_frees_each_basicvsrpp_window_on_the_thread_that_read_it(tmp_pat
     monkeypatch.setattr(compose_pass, "composite_frame", lambda source, candidates, *, feather, projector: source)
     span = ltx_spans.LtxSpan(source, (ltx_spans.LtxSegment(*ltx_spans.WHOLE_VIDEO_PTS, 0),), _Writer)
     compose_pass.compose_span(
-        span, [[plan]], None, [_window_latents(tmp_path, 0)], [Restored()], frame_h=64, batch_size=19,
+        span, [[plan]], None, [_window_latents(tmp_path, 0)], [Restored()], frame_h=64,
         budget=lambda canvas: 0, device=torch.device("cpu"), bar=NullProgressBar(), cancel=threading.Event(),
         super_res=None, projector=None,
         decode_stream=None, frame_stream=None,
     )
     assert len(made_on) == 3 and threading.main_thread() not in made_on
     assert freed_on == made_on
+
+
+class _InlineExecutor(Executor):
+    """Runs each task as it is submitted, so a window dropped on another thread is gone by the next frame."""
+
+    def __init__(self, max_workers, thread_name_prefix):
+        pass
+
+    def submit(self, fn, /, *args, **kwargs):
+        future = Future()
+        future.set_result(fn(*args, **kwargs))
+        return future
+
+
+@pytest.mark.parametrize("restorer", ["ltx", "basicvsrpp"])
+@pytest.mark.parametrize(
+    "segments", [(ltx_spans.LtxSegment(0, 9, 0),), (ltx_spans.LtxSegment(0, 9, 0), ltx_spans.LtxSegment(9, 10, 1))],
+    ids=["back from outside the ranges", "back from the next range"],
+)
+def test_compose_keeps_a_segment_windows_when_decode_order_leaves_it_and_comes_back(
+    tmp_path, monkeypatch, restorer, segments
+):
+    """A frame stamped 8 decoded after 9 leaves the range 0-8 and comes back to it (#1013)."""
+    crop = CropFrame((0, 0, 4, 4), (4, 4), (0, 0, 0, 0))
+    plan = track_plan([Window(0, 0, 0, 9, (crop,) * 9)], restorer=restorer)
+    references = resume_files.LatentStore(tmp_path, "reference")
+    references.put(0, torch.full((9, 3, 4, 4), 7, dtype=torch.uint8))
+    decode_order = [0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 10]
+
+    def source():
+        frames = torch.tensor(decode_order, dtype=torch.uint8).add(100).view(-1, 1, 1, 1).expand(-1, 3, 4, 4)
+        yield frames.clone(), decode_order
+
+    writers = []
+
+    def open_writer():
+        writers.append(_Writer())
+        return writers[-1]
+
+    monkeypatch.setattr(compose_pass, "ThreadPoolExecutor", _InlineExecutor)
+    monkeypatch.setattr(
+        compose_pass, "_decode_window",
+        lambda decoder, latent, seed, canvas, budget, device: torch.full((9, 3, 4, 4), 7, dtype=torch.uint8),
+    )
+    monkeypatch.setattr(
+        compose_pass, "composite_frame",
+        lambda source, candidates, *, feather, projector: candidates[0].canvas if candidates else source,
+    )
+    compose_pass.compose_span(
+        ltx_spans.LtxSpan(source, segments, open_writer), [[plan], []][: len(segments)], None,
+        [_window_latents(tmp_path, 1)] * len(segments), [references] * len(segments), frame_h=64,
+        budget=lambda canvas: 0, device=torch.device("cpu"), bar=NullProgressBar(), cancel=threading.Event(),
+        super_res=None, projector=None, decode_stream=None, frame_stream=None,
+    )
+    assert writers[0].frames == [(pts, 7) for pts in range(8)] + [(9, 109), (8, 7), (10, 110)]
 
 
 @pytest.mark.parametrize(
@@ -584,7 +708,7 @@ def test_a_free_vram_decode_budget_logs_the_reading_it_was_rounded_from(monkeypa
     reading = GpuReading(total=16 << 30, view=(14 << 30) + 300 * MIB, device_free=21 << 30)
     monkeypatch.setattr(vram_budget, "read_gpu_memory", lambda device: reading)
 
-    budget = compose_pass._decode_free_bytes(vram_budget.free_vram_budget(torch.device("cuda")), 512, lambda: None)
+    budget = compose_pass._decode_free_bytes(vram_budget.free_vram_budget(torch.device("cuda"), 1 << 50), 512, lambda: None)
 
     (record,) = memory_records("decode budget")
     assert (budget, record.outcome) == (14 << 30, 14 << 30)
@@ -947,6 +1071,21 @@ def test_compose_rates_are_learned_only_without_writer_frame_work(monkeypatch, w
     assert {name.split("/")[0] for name in progress.learned_rates()} == learned_passes
 
 
+def test_skipped_frames_advance_encode_without_changing_the_decode_rate(monkeypatch):
+    clock = _Clock(monkeypatch)
+    progress = _progress(100)
+    progress.expect(_RATES)
+    progress.plan(speed.Work(frames=100, megapixels=2.0, windows={512: 10}, crop_megapixels=40.0))
+    with progress.bar("encode", 100) as bar:
+        bar.update(10)
+        bar.skip_frames(80)
+        clock.now += 2.0
+        bar.update(10)
+    assert progress.position == (100, 100)
+    assert "encode/frame" not in progress.learned_rates()
+    assert "encode/fixed" not in progress.learned_rates()
+
+
 def test_run_fraction_never_goes_back_when_the_pace_drops(monkeypatch):
     clock = _Clock(monkeypatch)
     reports = []
@@ -1075,6 +1214,27 @@ def test_restore_spans_logs_the_run_summary(ltx_model_fakes, tmp_path, caplog):
     summary, profile = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[timing] LTX")]
     assert "full windows 0.125 at 512" in summary
     assert profile.endswith(speed.profile_key("Test GPU", "t", VAES, "segment"))
+
+
+def test_consecutive_jobs_report_ram_and_release_their_encode_buffers(
+    ltx_model_fakes, tmp_path, monkeypatch, memory_records
+):
+    buffers = []
+
+    class ObservedBuffers(encode_pass._WindowBuffers):
+        def take(self, frames, canvas):
+            pixels = super().take(frames, canvas)
+            buffers.append(weakref.ref(pixels))
+            return pixels
+
+    monkeypatch.setattr(encode_pass, "_WindowBuffers", ObservedBuffers)
+    for _ in range(2):
+        _run_spans(tmp_path, _two_tracks())
+        assert buffers and all(ref() is None for ref in buffers)
+        buffers.clear()
+
+    samples = memory_records("process RAM")
+    assert samples and all(dict(sample.inputs)["rss"] > 0 for sample in samples)
 
 
 def test_restore_spans_saves_the_speed_profile(ltx_model_fakes, monkeypatch, tmp_path):
@@ -1479,6 +1639,24 @@ def test_window_buffers_stay_on_the_gpu_up_to_their_budget():
 
 
 @requires_gpu
+def test_window_buffers_leave_the_gpu_once_the_card_runs_low(monkeypatch, memory_records):
+    """#1011: the LTX worker filled the card while the encode pass kept spare window buffers on it, and the video
+    reader's next batch failed. A window that finds the card low gives them back; later windows use RAM."""
+    free = {"now": 12 * GIB}
+    monkeypatch.setattr(encode_pass, "read_gpu_memory", lambda device: gpu_reading(free["now"]))
+    buffers = encode_pass._WindowBuffers(torch.device("cuda"), 1 << 30)
+    spare, encoding = buffers.take(WINDOW_FRAMES, 8), buffers.take(WINDOW_FRAMES, 8)
+    buffers.give_back(spare)
+    free["now"] = 23 * MIB
+    later = buffers.take(WINDOW_FRAMES, 8)
+    buffers.give_back(encoding)
+    last = buffers.take(WINDOW_FRAMES, 8)
+
+    assert [buffer.device.type for buffer in (spare, encoding, later, last)] == ["cuda", "cuda", "cpu", "cpu"]
+    assert [dict(record.inputs)["free"] for record in memory_records("encode windows")] == [23 * MIB]
+
+
+@requires_gpu
 def test_consecutive_jobs_hold_no_more_gpu_memory_than_the_first(ltx_model_fakes, monkeypatch, tmp_path):
     """cuBLAS keeps a workspace (32 MiB on an RTX 50) for every thread and stream it ran on until
     the process ends: passes on fresh threads and streams left more VRAM taken after every job of
@@ -1494,7 +1672,7 @@ def test_consecutive_jobs_hold_no_more_gpu_memory_than_the_first(ltx_model_fakes
     monkeypatch.setattr(inference, "decode_latent", lambda decoder, latent, free_bytes, generator, limit_cache: on_gpu(
         torch.zeros(1, 3, WINDOW_FRAMES, 2, 2, device=device)))
     monkeypatch.setattr(compose_pass, "composite_frame", lambda source, candidates, *, feather, projector: on_gpu(source))
-    render = replace(_render(tmp_path), device=device, budget=vram_budget.free_vram_budget(device))
+    render = replace(_render(tmp_path), device=device, budget=vram_budget.free_vram_budget(device, 1 << 50))
     video = [(frame.to(device), pts) for frame, pts in _video(30, range(3, 28))]
     allocated = []
     for _job in range(3):
@@ -1797,6 +1975,123 @@ def _two_tracks():
     return [ltx_spans.LtxSpan(_source(video), (ltx_spans.LtxSegment(*ltx_spans.WHOLE_VIDEO_PTS, 7),), _Writer)]
 
 
+@pytest.mark.parametrize(
+    "seek",
+    [
+        "exact", "late", "failed", "short read", "duplicate pts", "double rate", "older plan",
+        "one keyframe", "keyframe every 50 frames",
+    ],
+)
+def test_whole_video_encode_skips_gaps_and_keeps_the_scanned_frames(ltx_model_fakes, monkeypatch, tmp_path, seek):
+    from jasna.media import container_utils, video_decoder
+    from jasna.media.frames import video_frames
+
+    _, bars = ltx_model_fakes
+    video = _video(200, [*range(40, 48), *range(150, 158)])
+    pts = [700 + 10 * i + i // 3 for i in range(len(video))]
+    if seek == "duplicate pts":
+        pts[40] = pts[39]
+    video = [(frame, p) for (frame, _), p in zip(video, pts)]
+    metadata = video_metadata(
+        num_frames=len(video), fps=2, start_pts=700, time_base=Fraction(1, 20), field_rate=seek == "double rate"
+    )
+    decoded = []
+
+    class Reader:
+        start_pts = metadata.start_pts
+
+        def frames(self, seconds):
+            first = 0
+            if seconds is not None:
+                if seek == "failed":
+                    raise video_decoder.VideoDecodeError("cannot seek")
+                target = self.start_pts + round(seconds / metadata.time_base)
+                first = next(i for i, p in enumerate(pts) if p >= target) + (seek == "late")
+            for batch, times in _source(video, first, batch=3)():
+                decoded.extend(times)
+                yield batch, times
+                if seconds is not None and seek == "short read":
+                    return
+
+    keyframes = {"one keyframe": [0], "keyframe every 50 frames": range(0, len(pts), 50)}.get(seek, range(len(pts)))
+
+    def keyframe_pts_before(path, target):
+        return max(pts[k] for k in keyframes if pts[k] <= target)
+
+    monkeypatch.setattr(video_decoder, "VideoReader", lambda *a, **kw: nullcontext(Reader()))
+    monkeypatch.setattr(container_utils, "keyframe_pts_before", keyframe_pts_before)
+    monkeypatch.setattr(encode_pass, "crop_to_canvas", lambda frame, *_: frame[1:2, :1, :1])
+    monkeypatch.setattr(encode_pass, "vae_pixels", lambda pixels, device: pixels[0, :, 0, 0].clone())
+    monkeypatch.setattr(inference, "load_video_encoder", lambda *args: lambda pixels: pixels)
+    frames = video_frames(
+        tmp_path / "input.mp4", metadata, batch_size=3, device=torch.device("cpu"), frame_stride=1,
+        decode_backend="auto", deinterlace="off", seek_ts=None, cut=None,
+    )
+    span = ltx_spans.LtxSpan(frames, (ltx_spans.LtxSegment(*ltx_spans.WHOLE_VIDEO_PTS, 7),), _Writer)
+
+    def prepare():
+        return restore.prepare_spans(
+            [span], _render(tmp_path), tmp_path, progress=_progress(len(video)), cancel=threading.Event(), runtime=_runtime()
+        )[0]
+
+    if seek == "older plan":
+        # A scan made before the plan stored timestamps.
+        restore._scan_spans(
+            [replace(span, frames=_source(video))], _render(tmp_path), tmp_path,
+            progress=_progress(len(video)), cancel=threading.Event(), worker_ready=None,
+        )
+    saved = prepare().references[0]
+    assert decoded[: len(video)] == pts
+    assert bars[-1].n == len(video)
+    assert saved.get(0).flatten()[:8].tolist() == list(range(40, 48))
+    assert saved.get(1).flatten()[:8].tolist() == list(range(150, 158))
+    if seek == "exact":
+        assert not set(decoded[len(video) :]).intersection(pts[60:140])
+        assert len(decoded) - len(video) < 30
+        decoded.clear()
+        saved.delete(1)
+        assert prepare().references[0].get(1).flatten()[:8].tolist() == list(range(150, 158))
+        assert len(decoded) < 15
+        assert bars[-1].n == len(video)
+    elif seek == "older plan":
+        assert decoded == pts
+    elif seek == "one keyframe":
+        encoded = decoded[len(video) :]
+        assert encoded == pts[: len(encoded)]
+    elif seek == "keyframe every 50 frames":
+        encoded = decoded[len(video) :]
+        assert encoded[:48] == pts[:48]
+        assert not set(encoded).intersection(pts[60:140])
+    elif seek in ("double rate", "duplicate pts"):
+        assert decoded == pts * 2
+
+
+@pytest.mark.parametrize(
+    ("keyframes", "upcoming", "expected"),
+    [
+        ([0, 50], 60, 60),
+        ([0, 20], 60, 20),
+        ([0], 60, 20),
+        ([0, 50], 30, 20),
+        ([0, 50], 20, 20),
+    ],
+    ids=["keyframe ahead", "keyframe at the current frame", "keyframe behind", "short gap", "no gap"],
+)
+def test_a_gap_is_skipped_only_when_its_seek_starts_past_the_current_frame(keyframes, upcoming, expected):
+    pts = np.arange(100) * 10
+
+    def keyframe_before(target):
+        return max(pts[k] for k in keyframes if pts[k] <= target)
+
+    assert encode_pass.gap_seek_frame(pts, 20, upcoming, 200, keyframe_before) == expected
+
+
+def test_a_video_with_one_keyframe_reads_through_every_gap():
+    pts = np.arange(1000) * 10
+    frames = [encode_pass.gap_seek_frame(pts, current, current + 300, 200, lambda target: 0) for current in (0, 400, 650)]
+    assert frames == [0, 400, 650]
+
+
 def _tracks_of(window_counts, *, canvas: int = 4, hops=None) -> list:
     """One plan per count, with that many windows on ``canvas``; window indices run on."""
     crop = CropFrame((0, 0, canvas, canvas), (canvas, canvas), (0, 0, 0, 0))
@@ -2091,6 +2386,25 @@ def test_a_license_refusal_while_denoising_stops_the_run_with_the_first_track_sa
     assert finals.has_track(first) and not finals.has_track(second)
 
 
+@pytest.mark.parametrize("pixel", [float("nan"), float("inf"), -float("inf")])
+def test_invalid_decoded_pixels_stop_compose_and_keep_denoised_windows(ltx_model_fakes, monkeypatch, tmp_path, pixel):
+    spans = _two_tracks()
+    pixels = torch.zeros(1, 3, WINDOW_FRAMES, 2, 2, dtype=torch.bfloat16)
+    pixels[0, 1, 0, 0, 0] = pixel
+    with monkeypatch.context() as broken:
+        broken.setattr(inference, "load_video_decoder", lambda *_args: torch.nn.Identity())
+        broken.setattr(inference, "decode_latent", lambda *args, **kwargs: pixels)
+        with pytest.raises(RuntimeError, match="LTX decoder produced non-finite pixels"):
+            _resume_spans(tmp_path, spans)
+
+    plans = resume_files.saved_plans(spans[0], tmp_path / "saved").plans[0]
+    (finals,) = resume_files.span_stores(spans[0], tmp_path / "saved", "final")
+    assert len(plans) == 2 and all(finals.has_track(plan) for plan in plans)
+    writer = _Writer()
+    _resume_spans(tmp_path, [replace(span, open_writer=lambda: writer) for span in spans])
+    assert [pts for pts, _ in writer.frames] == list(range(0, 500, 10))
+
+
 @pytest.mark.parametrize("failure", [RuntimeError, MemoryError])
 def test_resume_after_compose_failure_loads_only_decoder(ltx_model_fakes, monkeypatch, tmp_path, caplog, failure):
     spans = _two_tracks()
@@ -2325,6 +2639,7 @@ def test_encode_can_continue_in_ram_when_the_gpu_refuses_another_window(monkeypa
         return empty(*args, **kwargs)
 
     monkeypatch.setattr(torch, "empty", refuse_device)
+    monkeypatch.setattr(encode_pass, "read_gpu_memory", lambda device: gpu_reading(12 * GIB))
     buffers = encode_pass._WindowBuffers(torch.device("cuda:0"), 512 << 20)
     pixels = buffers.take(121, 8)
     assert pixels.device.type == "cpu"

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Restore video with the LTX model in four passes, one model on the GPU at a time.
 
 1. scan: decode, detect mosaics and scene cuts, plan tracks, cameras and windows;
@@ -12,8 +15,8 @@ and compose blends them like decoded windows.
 The unit of work is a segment: the frames of one pts range, planned on their own with
 frame indices from the segment's first frame, so a segment restores the same way whatever
 surrounds it. A whole video is one segment. Spans are the decoded stretches holding the
-segments; every pass decodes each span again (the camera and fusion need a whole track
-before its first window can be denoised). Per-window latents (1-2 MB) are kept in a
+segments. Scan and compose read the full span. Whole-video encode can seek across
+long gaps between planned windows. Per-window latents (1-2 MB) are kept in a
 disk directory between passes, so memory does not grow with length. Offline jobs keep
 that directory to resume; previews and speed tests use temporary directories.
 """
@@ -23,6 +26,7 @@ from __future__ import annotations
 import itertools
 import logging
 import threading
+from array import array
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -34,7 +38,7 @@ import numpy as np
 import torch
 
 from jasna.accelerator import release_blas_workspaces
-from jasna.gpu_memory import gpu_refused_allocation, stall_memory
+from jasna.gpu_memory import gpu_refused_allocation, log_process_memory, stall_memory
 from jasna.ltx import speed
 from jasna.ltx.compose_pass import compose_span
 from jasna.ltx.encode_pass import encode_spans, encoded_frames, encoder_graphs, graph_sharing_window_seconds
@@ -75,6 +79,7 @@ from jasna.ltx.super_res import LtxSuperRes
 from jasna.ltx.tracks import Region
 from jasna.ltx.vram_budget import DecodeBudget, FixedDecodeBudget, free_vram_budget
 from jasna.ltx.windows import WINDOW_HOP
+from jasna.media.frames import SeekableFrames
 from jasna.mosaic.detections import Detections
 from jasna.os_utils import atomic_write, scratch_folder
 from jasna.tracking.scene_detector import SceneCutDetector
@@ -314,7 +319,7 @@ def prepare_spans(
                 bar.runs_graphs(encoder_graphs(render.device, window_frames))
                 encode_spans(
                     ((p.span, p.plans, p.references) for p, encode in zip(pending, encoded) if encode),
-                    encoder, batch_size=render.batch_size, device=render.device, bar=bar, cancel=cancel,
+                    encoder, directory=directory, device=render.device, bar=bar, cancel=cancel,
                     projector=render.vr_projector,
                     basicvsrpp=render.routing.restore if render.routing is not None else None,
                     encoded_frames=window_frames,
@@ -407,6 +412,7 @@ def _scan_spans(
                     bar.reuse(saved.frames, saved.frames, Counter())
                     continue
                 count = 0
+                timestamps = array("q") if isinstance(span.frames, SeekableFrames) else None
 
                 def counted_frames():
                     nonlocal count
@@ -416,6 +422,8 @@ def _scan_spans(
                             if worker_ready is not None and worker_ready.done():
                                 worker_ready.result()
                             count += len(pts)
+                            if timestamps is not None:
+                                timestamps.extend(pts)
                             yield batch, pts
 
                 span_plans = scan_span(
@@ -427,9 +435,13 @@ def _scan_spans(
                     scene_detection=render.scene_detection,
                 )
                 check_cancel(cancel)
+                arrays = plans_to_arrays(span_plans)
+                if timestamps is not None:
+                    arrays["pts"] = np.asarray(timestamps)
                 with atomic_write(plan_path(span, directory), "wb") as stream:
-                    np.savez(stream, frames=np.array(count), **plans_to_arrays(span_plans))
+                    np.savez(stream, frames=np.array(count), **arrays)
                 plans.append(span_plans)
+        log_process_memory("app after scan")
     prepared = [
         PreparedSpan(span, tuple(span_plans), span_stores(span, directory, "reference"))
         for span, span_plans in zip(spans, plans)
@@ -530,7 +542,6 @@ def compose_spans(
                     decode_stream=decode_stream,
                     frame_stream=frame_stream,
                     frame_h=render.frame_h,
-                    batch_size=render.batch_size,
                     budget=render.budget,
                     device=render.device,
                     bar=bar,
@@ -664,6 +675,7 @@ def _run_passes(
             try:
                 # after a restart this skips the tracks already saved, as a resume does
                 denoise_spans(prepared, finals, transformer, keep_references=False, progress=progress, cancel=cancel)
+                log_process_memory("app after denoise")
                 break
             except Exception as error:
                 if not isinstance(error, BrokenResultError) and not gpu_refused_allocation(error):
@@ -723,10 +735,12 @@ def restore_video(
     scene_detection: bool,
     speed_key: str,
     runtime: ModelRuntime,
+    decode_grant: int,
     scan_frames: FrameSource | None = None,
 ) -> None:
     """Restore every mosaic of the video ``frames`` yields as one segment. ``large_canvas``
-    is ``whole_video_large_canvas``'s decision; the decode tiles follow the free VRAM.
+    is ``whole_video_large_canvas``'s decision; the decode tiles follow the free VRAM, at most
+    ``decode_grant``, what the job's memory plan gives a window decode.
     +modi: ``scan_frames`` is ``LtxSpan.scan_frames``."""
     span = LtxSpan(frames, (LtxSegment(*WHOLE_VIDEO_PTS, seed),), open_writer, scan_frames)
     restore_spans(
@@ -740,7 +754,7 @@ def restore_video(
             batch_size=batch_size,
             large_canvas=large_canvas,
             window_hop=window_hop,
-            budget=free_vram_budget(device),
+            budget=free_vram_budget(device, decode_grant),
             speed_key=speed_key,
             device=device,
             speed_profile=speed_profile,

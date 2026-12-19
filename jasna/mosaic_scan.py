@@ -1,4 +1,7 @@
-"""Whole-video mosaic sampling for the segment editor's scan, ``--scan-output`` and jobs that
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Mosaic sampling for the segment editor's scan, ``--scan-output`` and jobs that
 restore only the scenes with mosaics.
 
 A scan samples one frame every ``stride`` seconds and keeps, per sample, the best
@@ -27,18 +30,19 @@ if TYPE_CHECKING:
 SCAN_MASK_HW = (90, 160)
 
 
-def scan_sample_stride(fps: float, *, seconds: float = 1.0) -> int:
+def scan_sample_stride(fps: float, *, seconds: float) -> int:
     """Frame stride for one detection sample roughly every ``seconds``."""
 
     return max(1, round(float(fps) * float(seconds)))
 
 
 def scan_batch(detector, batch, batch_size: int, *, mask_hw: tuple[int, int] | None = SCAN_MASK_HW):
-    """``(scores, masks)`` of ``detector.scan_scores_masks`` for a decoded ``batch``, padded with
-    its last frame to the detector's ``batch_size``."""
+    """Host scores and optional device masks for the decoded frames, dropping the detector padding."""
     from jasna.tensor_utils import pad_batch_with_last
 
-    return detector.scan_scores_masks(pad_batch_with_last(batch, batch_size=batch_size), mask_hw=mask_hw)
+    scores, masks = detector.scan_scores_masks(pad_batch_with_last(batch, batch_size=batch_size), mask_hw=mask_hw)
+    # Reading scores now bounds GPU work. Otherwise AMD's decode stream holds every unfinished RGB batch.
+    return scores[:len(batch)].tolist(), masks[:len(batch)] if masks is not None else None
 
 
 def sample_seconds(pts: int, start_pts: int, time_base: float) -> float:
@@ -53,12 +57,12 @@ def sampled_batches(reader, *, seek_ts: float | None = None) -> Iterator[tuple[o
         yield batch, [sample_seconds(pts, reader.start_pts, time_base) for pts in pts_list]
 
 
-def scan_batches(detector, reader, *, seek_ts: float | None = None) -> Iterator[tuple[list[float], object, object]]:
+def scan_batches(detector, reader, *, seek_ts: float | None = None) -> Iterator[tuple[list[float], list[float], object]]:
     """Per decoded batch of an open ``VideoReader``: its frames' video times and ``scan_batch``'s
     scores and masks of those frames (the padding dropped)."""
     for batch, times in sampled_batches(reader, seek_ts=seek_ts):
         scores, masks = scan_batch(detector, batch, reader.batch_size)
-        yield times, scores[: len(times)], masks[: len(times)]
+        yield times, scores, masks
 
 
 SCAN_PARALLEL_DECODERS = 2
@@ -95,7 +99,8 @@ def segment_sample_indices(
     """Indices of samples a segment owns: ``start <= t < end`` (last segment
     keeps everything from ``start``)."""
 
-    return [i for i, t in enumerate(times) if t >= start and (is_last or t < end)]
+    # A decoded PTS and the same frame snapped by FPS can differ by a rounding error.
+    return [i for i, t in enumerate(times) if t >= start - 1e-9 and (is_last or t < end - 1e-9)]
 
 
 def split_sampled_batches(
@@ -109,20 +114,23 @@ def split_sampled_batches(
     decode_backend: DecodeBackendName,
     deinterlace: DeinterlaceName,
     stop: threading.Event,
+    scan_range: SegmentRange | None = None,
 ) -> Iterator[tuple[int, object, list[float]]]:
-    """The sampled batches of the video at ``path``, read by ``decoders`` decoder threads that each
-    take an equal time part of it: ``(part, batch, times)`` in arrival order, each batch holding only
+    """Split the selected range or whole video equally across decoder threads.
+    Yield ``(part, batch, times)`` in arrival order, each batch holding only
     the frames its part owns (``segment_sample_indices``). Setting ``stop`` ends the decoders after
     their current batch; an error, or closing the generator, stops and drains them before it leaves."""
     from jasna.media.video_decoder import VideoReader
 
-    duration = float(metadata.duration)
-    bounds = [duration * index / decoders for index in range(decoders + 1)]
+    start = scan_range.start if scan_range else 0.0
+    end = scan_range.end if scan_range else float(metadata.duration)
+    bounds = [start + (end - start) * index / decoders for index in range(decoders)] + [end]
     batches: queue.Queue = queue.Queue(maxsize=decoders + 1)
 
     def decode_part(index: int) -> None:
         start_s, end_s = bounds[index], bounds[index + 1]
-        is_last = index == decoders - 1
+        # Only a whole-video scan can read past a rounded container duration.
+        is_last = scan_range is None and index == decoders - 1
         try:
             reader = VideoReader(
                 str(path),
@@ -134,7 +142,7 @@ def split_sampled_batches(
                 deinterlace=deinterlace,
             )
             with reader:
-                for batch, sample_times in sampled_batches(reader, seek_ts=start_s if index else None):
+                for batch, sample_times in sampled_batches(reader, seek_ts=start_s or None):
                     if stop.is_set():
                         break
                     keep = segment_sample_indices(sample_times, start_s, end_s, is_last=is_last)
@@ -185,6 +193,7 @@ def segments_from_scores(
     stride: float,
     duration: float,
     pad: float | None = None,
+    scan_range: SegmentRange | None = None,
 ) -> tuple[SegmentRange, ...]:
     """Merge above-threshold samples into padded, normalized time ranges."""
 
@@ -195,12 +204,14 @@ def segments_from_scores(
         raise ValueError("stride must be greater than zero")
     if pad is None:
         pad = stride / 2
+    lower = scan_range.start if scan_range else 0.0
+    upper = scan_range.end if scan_range else duration
     hits = []
     for seconds, score in zip(times, scores):
         if score < threshold:
             continue
-        start = max(0.0, float(seconds) - pad)
-        end = min(float(duration), float(seconds) + stride + pad)
+        start = max(lower, float(seconds) - pad)
+        end = min(upper, float(seconds) + stride + pad)
         if end > start:
             hits.append(SegmentRange(start, end))
     return normalize_segments(hits, duration=duration)
@@ -273,26 +284,33 @@ def mosaic_boxes(mask: np.ndarray, *, aspect: float) -> list[MosaicBox]:
     ]
 
 
-def mosaic_sizes(
+@dataclass(frozen=True)
+class MosaicRegions:
+    """One sample's boxes in full-frame coordinates and the largest size in eye heights."""
+
+    size: float
+    boxes: tuple[MosaicBox, ...]
+
+
+def mosaic_regions(
     masks: np.ndarray, *, frame_width: int, frame_height: int, stereo: StereoLayout | None
-) -> tuple[float, ...]:
-    """Per scan mask (uint8 [N, H, W] covering the whole frame), the size of its biggest
-    mosaic as a fraction of the eye height (the frame height for flat video); 0.0 when it
-    holds none."""
+) -> Iterator[MosaicRegions]:
+    """Keep the connected regions of each scan mask, longest side first."""
     aspect = frame_width / frame_height
     scale = frame_height / stereo.eye_h if stereo is not None else 1.0
-    return tuple(
-        scale * max((box.size for box in mosaic_boxes(mask, aspect=aspect)), default=0.0) for mask in masks
-    )
+    for mask in masks:
+        boxes = mosaic_boxes(mask, aspect=aspect)
+        boxes.sort(key=lambda box: box.size, reverse=True)
+        yield MosaicRegions(scale * boxes[0].size if boxes else 0.0, tuple(boxes))
 
 
 @dataclass(frozen=True)
 class MosaicSamples:
-    """One scan: sample times (seconds), best detection score and biggest mosaic size per sample."""
+    """Sample times in seconds, best detection scores and mosaic regions."""
 
     times: tuple[float, ...]
     scores: tuple[float, ...]
-    sizes: tuple[float, ...]
+    regions: tuple[MosaicRegions, ...]
     stride: float
 
 
@@ -301,6 +319,7 @@ def scan_mosaic_sizes(
     path: Path,
     metadata,
     *,
+    interval: float,
     stereo: StereoLayout | None,
     batch_size: int,
     device,
@@ -309,9 +328,7 @@ def scan_mosaic_sizes(
     disable_progress: bool,
     on_progress: Callable[[float], None],
 ) -> MosaicSamples:
-    """Sample the video once a second with ``detector`` (per eye for stereo VR) for
-    ``--scan-output`` (the editor's scan runs in ``gui.mosaic_scan``); ``on_progress``
-    gets the fraction done."""
+    """Sample the video for ``--scan-output`` every ``interval`` seconds, or every frame at zero."""
     import torch
     from tqdm import tqdm
 
@@ -319,10 +336,10 @@ def scan_mosaic_sizes(
     from jasna.vr180 import stereo_detector
 
     detector = stereo_detector(detector, stereo)
-    frame_stride = scan_sample_stride(metadata.video_fps)
+    frame_stride = scan_sample_stride(metadata.video_fps, seconds=interval)
     times: list[float] = []
     scores: list[float] = []
-    sizes: list[float] = []
+    regions: list[MosaicRegions] = []
     total = max(1, int(metadata.num_frames) // frame_stride)
     reader = VideoReader(
         str(path),
@@ -336,9 +353,9 @@ def scan_mosaic_sizes(
     with reader, tqdm(total=total, desc="Mosaic scan", unit="sample", disable=disable_progress) as bar:
         for batch_times, batch_scores, batch_masks in scan_batches(detector, reader):
             times.extend(batch_times)
-            scores.extend(batch_scores.tolist())
-            sizes.extend(
-                mosaic_sizes(
+            scores.extend(batch_scores)
+            regions.extend(
+                mosaic_regions(
                     batch_masks.to(torch.uint8).cpu().numpy(),
                     frame_width=int(metadata.video_width),
                     frame_height=int(metadata.video_height),
@@ -347,7 +364,7 @@ def scan_mosaic_sizes(
             )
             bar.update(len(batch_times))
             on_progress(min(1.0, len(times) / total))
-    return MosaicSamples(tuple(times), tuple(scores), tuple(sizes), frame_stride / float(metadata.video_fps))
+    return MosaicSamples(tuple(times), tuple(scores), tuple(regions), frame_stride / float(metadata.video_fps))
 
 
 def scan_frame_scores(
@@ -368,7 +385,6 @@ def scan_frame_scores(
     ``on_progress`` gets the fraction done and the seconds left after each batch."""
     import time
 
-    import torch
     from tqdm import tqdm
 
     from jasna.accelerator import is_amd_device
@@ -379,7 +395,7 @@ def scan_frame_scores(
         int(metadata.video_width), int(metadata.video_height), float(metadata.duration), amd=is_amd_device(device)
     )
     times: list[list[float]] = [[] for _ in range(decoders)]
-    scores: list[list] = [[] for _ in range(decoders)]
+    scores: list[list[float]] = [[] for _ in range(decoders)]
     total = max(1, int(metadata.num_frames))
     done = 0
     started = time.monotonic()
@@ -398,15 +414,14 @@ def scan_frame_scores(
         for part, batch, batch_times in batches:
             batch_scores, _ = scan_batch(detector, batch, batch_size, mask_hw=None)
             times[part].extend(batch_times)
-            scores[part].append(batch_scores[: len(batch_times)])
+            scores[part].extend(batch_scores)
             done += len(batch_times)
             bar.update(len(batch_times))
             fraction = min(1.0, done / total)
             on_progress(fraction, (time.monotonic() - started) * (1 - fraction) / fraction)
-    frame_scores = [score for part in scores for score in part]
     return (
         tuple(t for part in times for t in part),
-        tuple(torch.cat(frame_scores).tolist()) if frame_scores else (),
+        tuple(score for part in scores for score in part),
     )
 
 
@@ -421,7 +436,16 @@ def scan_report(
 ) -> dict:
     """The JSON of ``--scan-output``: every sample, and the ranges the segment editor marks
     for ``threshold``, each with the size of its biggest mosaic."""
-    rows = list(zip(samples.times, samples.scores, samples.sizes, strict=True))
+    rows = list(zip(samples.times, samples.scores, samples.regions, strict=True))
+    sample_rows = []
+    for t, score, regions in rows:
+        row: dict = {"t": round(t, 3), "score": round(score, 3), "size": round(regions.size, 3)}
+        if regions.boxes:
+            row["boxes"] = [
+                [round(box.left, 5), round(box.top, 5), round(box.width, 5), round(box.height, 5)]
+                for box in regions.boxes
+            ]
+        sample_rows.append(row)
     ranges = segments_from_scores(
         samples.times, samples.scores, threshold=threshold, stride=samples.stride, duration=metadata.duration
     )
@@ -435,12 +459,12 @@ def scan_report(
         "detection_model": detection_model,
         "detection_score_threshold": threshold,
         "interval": round(samples.stride, 3),
-        "samples": [{"t": round(t, 3), "score": round(score, 3), "size": round(size, 3)} for t, score, size in rows],
+        "samples": sample_rows,
         "ranges": [
             {
                 "start": round(span.start, 3),
                 "end": round(span.end, 3),
-                "max_size": round(max((size for t, _, size in rows if span.start <= t < span.end), default=0.0), 3),
+                "max_size": round(max((r.size for t, _, r in rows if span.start <= t < span.end), default=0.0), 3),
             }
             for span in ranges
         ],

@@ -1,7 +1,9 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -31,7 +33,7 @@ from jasna.media.splice import (
 )
 from jasna.media.video_encoder import VideoEncoder, fragment_encode_failure
 from jasna.offline_writer import OfflineFrameWriter, write_decoded_frames
-from jasna.os_utils import commit_file
+from jasna.os_utils import commit_file, flush_file
 from jasna.progressbar import JobProgress, ProgressCallback, Progressbar
 from jasna.segments import SegmentRange, SegmentRestoration, resolve_restorations
 from jasna.session_config import RestorationModelName, SessionConfig
@@ -133,8 +135,7 @@ class _FragmentDir:
         # An encoder opens its file on the first frame, so a span that decoded nothing has none.
         if not self.partial(span_index).is_file():
             raise RuntimeError(f"Smart-render span {span_index} wrote no video frames")
-        with self.partial(span_index).open("r+b") as stream:
-            os.fsync(stream.fileno())
+        flush_file(self.partial(span_index))
         commit_file(self.partial(span_index), self.final(span_index))
 
 
@@ -174,17 +175,16 @@ def without_rejected_b_frames(
     """``options``, or the same without B-frames when the encoder opens only without them: some
     GPUs cannot make the source's B-frames (#975), and a part without B-frames still splices
     between copied ones. ``failure_of(options)`` is why a short encode fails, None when it works."""
-    fewer = without_b_frames(options)
-    if fewer is None:
-        return options
     failure = failure_of(options)
     if failure is None:
         return options
+    error = f"Cannot encode the restored ranges ({failure})."
+    fewer = without_b_frames(options)
+    if fewer is None:
+        raise RuntimeError(error)
     fallback_failure = failure_of(fewer)
     if fallback_failure is not None:
-        raise RuntimeError(
-            f"Cannot encode the restored ranges ({failure}). Also failed without B-frames ({fallback_failure})."
-        )
+        raise RuntimeError(f"{error} Also failed without B-frames ({fallback_failure}).")
     log.warning(
         "This GPU's video encoder cannot make B-frames like the source video (%s); the restored parts are "
         "encoded without them, which looks the same and can make them a little larger",

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 import logging
@@ -153,7 +156,9 @@ class _LoadClock:
 
 
 def _load_lines(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("[timing] LTX model load")]
+    """The model-load timings, which log at debug."""
+    return [r.getMessage() for r in caplog.records
+            if r.levelno == logging.DEBUG and r.getMessage().startswith("[timing] LTX model load")]
 
 
 def test_a_licensed_runtime_times_each_model_load_in_the_parent(monkeypatch, caplog):
@@ -168,7 +173,7 @@ def test_a_licensed_runtime_times_each_model_load_in_the_parent(monkeypatch, cap
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
     runtime = inference.ModelRuntime(_files(".enc"), torch.device("cpu"), threading.Event())
     monkeypatch.setattr(runtime, "request", request)
-    with caplog.at_level("INFO", logger=inference.logger.name):
+    with caplog.at_level("DEBUG", logger=inference.logger.name):
         runtime.load_encoder()
         runtime.prepare_transformer()
         runtime.load_transformer()
@@ -188,7 +193,7 @@ def test_a_local_runtime_times_the_same_model_loads(monkeypatch, caplog):
     monkeypatch.setattr(inference, "LtxTransformer", clock.taking(6.0, object()))
     monkeypatch.setattr(inference, "load_video_decoder", clock.taking(2.0, object()))
     runtime = inference.ModelRuntime(LtxModelFiles.placeholder("distilled", fast=False), torch.device("cpu"), threading.Event())
-    with caplog.at_level("INFO", logger=inference.logger.name):
+    with caplog.at_level("DEBUG", logger=inference.logger.name):
         runtime.load_encoder()
         runtime.prepare_transformer()
         runtime.load_transformer()
@@ -827,6 +832,24 @@ def test_worker_budget_leaves_the_parents_compose_cache_to_the_parent(monkeypatc
     reply, budget = compose_pass._send_window_decode(decoder, torch.zeros(1, 128, 16, 16, 16), 1, 512, gpu.free_bytes)
     reply.tensors()
     assert (budget, gpu.cache["parent"]) == (9 * gib, gib)
+
+
+@pytest.mark.parametrize("reading, decoded_with", [(0, 1), (5 << 30, 5 << 30)])
+def test_worker_decode_on_a_full_card_still_gets_a_budget(monkeypatch, allocator, memory_records, reading,
+                                                          decoded_with):
+    """A full card reads 0 free (#997): the worker still decodes the window, in its smallest tiles,
+    and the logged decision keeps the reading."""
+    gpu = _TwoProcessGpu()
+    gpu.outside = reading
+    monkeypatch.setattr(torch.cuda, "empty_cache", gpu.empty_cache)
+    monkeypatch.setattr(inference, "decode_latent", gpu.decode)
+    backend = _backend()
+    backend.decoder = object()
+    decoder = inference.WorkerDecoder(_WorkerOnGpu(gpu, backend))
+    reply, _ = compose_pass._send_window_decode(decoder, torch.zeros(1, 128, 16, 16, 16), 1, 512, gpu.free_bytes)
+    reply.tensors()
+    assert gpu.decoded_with == [decoded_with]
+    assert [record.outcome for record in memory_records("decode budget")] == [reading]
 
 
 @requires_gpu

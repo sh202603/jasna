@@ -1,7 +1,10 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import gc
 import json
 import weakref
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -16,6 +19,7 @@ from jasna.gpu_memory import MIB
 from jasna.ltx import vram_budget
 from jasna.ltx.camera import WINDOW_FRAMES
 from jasna.ltx.compose_pass import GPU_DECODE_AHEAD
+from jasna.ltx.inference import decoded_frames
 from jasna.memory_costs import DECODE_TILE_SAFETY, GIB, GPU_WINDOWS_MIN_FREE
 from jasna.models.ltx_vae import diffusion_tiling, load_video_encoder, loader, video_encoder
 from jasna.models.ltx_vae import transformer as T
@@ -65,9 +69,9 @@ def _vae_config(encoder: dict, decoder: dict) -> dict:
     return {"_class_name": "CausalDiffusionVAE", "encoder": encoder, "decoder": decoder, "model_output_type": "x0"}
 
 
-def _meta_ltx25_decoder() -> DiffusionVideoDecoder:
+def _meta_ltx25_decoder(config=LTX25_DECODER_CONFIG) -> DiffusionVideoDecoder:
     with torch.device("meta"):
-        decoder = DiffusionVideoDecoder(**decoder_kwargs(_vae_config(TINY_ENCODER_CONFIG, LTX25_DECODER_CONFIG)))
+        decoder = DiffusionVideoDecoder(**decoder_kwargs(_vae_config(TINY_ENCODER_CONFIG, config)))
     return decoder.to(torch.bfloat16)
 
 
@@ -626,7 +630,7 @@ def test_a_free_vram_decode_budget_never_rounds_a_fitting_reading_under_the_smal
     least = _least_budget_with_a_tile_plan(_meta_ltx25_decoder(), frames=WINDOW_FRAMES, height=canvas, width=canvas)
     free = {"now": 0}
     monkeypatch.setattr(vram_budget, "read_gpu_memory", lambda device: gpu_reading(free["now"]))
-    budget = vram_budget.free_vram_budget(torch.device("cuda"))
+    budget = vram_budget.free_vram_budget(torch.device("cuda"), 1 << 50)
 
     def budget_at(reading):
         free["now"] = reading
@@ -639,6 +643,20 @@ def test_ltx25_tiling_fits_when_free_bytes_already_excludes_the_resident_decoder
     """An 8 GB card's free VRAM once the decoder loaded (RTX 3070 Ti) decodes a 512 px window in full-size tiles."""
     config = _ltx25_layout(_meta_ltx25_decoder(), 512, 3_465_125_888)
     assert (config.height.tile_size, config.width.tile_size) == (512, 512)
+
+
+@pytest.mark.parametrize("budget_mib", [5632, 1336])
+def test_basic_plans_short_windows_for_the_padded_decode(budget_mib, memory_records):
+    """#1035: Basic pads nine frames to seventeen. A 16-frame tile splits even a roomy decode in two."""
+    decoder = _meta_ltx25_decoder({**LTX25_DECODER_CONFIG, "stage_depths": [4, 6, 4, 2, 2]})
+
+    def plan(frames):
+        return decoder.recommended_tiling_config(height=512, width=512, num_frames=frames, free_bytes=budget_mib * MIB)
+
+    assert plan(9) == plan(17)
+    short, padded = [dict(record.inputs) for record in memory_records("decode tiles")]
+    assert short["window"] == "9x512x512"
+    assert short["stage4"] == padded["stage4"]
 
 
 def test_ltx25_tile_schedule_masks_partition_unity():
@@ -745,6 +763,24 @@ def test_load_video_decoder_builds_in_the_devices_half_dtype(tmp_path, monkeypat
     assert {p.dtype for p in decoder.parameters()} == {torch.float16}
 
 
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("input", "non-finite decoder input"),
+    ("weight", "non-finite decoder weights"),
+    ("overflow", "input and weights are finite"),
+])
+def test_invalid_pixels_identify_what_was_non_finite_at_decode(damage, reason):
+    decoder = _tiny_decoder()
+    latent = torch.randn(1, 8, 2, 2, 2)
+    with torch.inference_mode():
+        if damage == "input":
+            latent.flatten()[0] = float("nan")
+        else:
+            decoder.conv_in.weight.flatten()[0] = float("nan") if damage == "weight" else 3e38
+        next_step = "Start the same video again to continue from the saved work"
+        with pytest.raises(RuntimeError, match=f"LTX decoder produced non-finite pixels.*{reason}.*{next_step}"):
+            decoded_frames(decoder, latent, 7, 4 << 30, latent.device, limit_cache=False)
+
+
 def test_decode_latent_computes_in_the_decoder_dtype_and_returns_the_latent_dtype(monkeypatch):
     decoder = _tiny_decoder()
     tiled_decode = decoder.tiled_decode
@@ -798,42 +834,143 @@ def test_a_gpu_fault_during_a_decode_is_raised_without_decoding_again(monkeypatc
         loader.decode_latent(decoder, torch.randn(1, 8, 3, 3, 4), 8 << 30, torch.Generator().manual_seed(1), limit_cache=False)
 
 
-def test_a_refused_decode_leaves_the_decoders_later_windows_a_smaller_budget(monkeypatch):
+_SQUEEZE_RECOVERY = [27 / 64] * 4 + [9 / 16] * 4 + [3 / 4] * 4 + [1.0]
+_RAISES_REFUSED_AGAIN = [3 / 4] * 4 + [1.0] + [3 / 4] * 8 + [1.0, 3 / 4]
+
+
+@pytest.mark.parametrize(("refusals", "shares"), [
+    ([0] * 5, [1.0] * 5),
+    ([3] + [0] * 12, _SQUEEZE_RECOVERY),
+    ([1, 0, 0, 0, 0, 1] + [0] * 8 + [1], _RAISES_REFUSED_AGAIN),
+], ids=("never_refused", "one_time_squeeze", "refused_at_every_raise"))
+def test_the_decode_share_comes_back_a_step_after_clean_windows_and_waits_longer_after_each_refused_one(
+    refusals, shares
+):
+    share = diffusion_tiling.DecodeShare()
+    after = []
+    for refused in refusals:
+        share = diffusion_tiling.decode_share_after(share, refused)
+        after.append(share.fraction)
+
+    assert after == shares
+
+
+def test_repeated_refusals_never_leave_the_decoder_waiting_hundreds_of_windows_to_recover():
+    share = diffusion_tiling.DecodeShare(lowered=2, refused_windows=8)
+    for expected in (0.75, 1.0):
+        before = share.fraction
+        for _ in range(15):
+            share = diffusion_tiling.decode_share_after(share, 0)
+        assert share.fraction == before
+        share = diffusion_tiling.decode_share_after(share, 0)
+        assert share.fraction == expected
+
+
+@pytest.mark.parametrize(("refused_side", "other_side"), [(4, 3), (3, 4)])
+def test_a_refusal_and_recovery_only_affect_windows_on_the_same_canvas(monkeypatch, refused_side, other_side):
     decoder = _tiny_decoder()
-    budgets = []
-    choose = loader._decode_tiling
-    monkeypatch.setattr(loader, "_decode_tiling", lambda d, pixels, free: budgets.append(free) or choose(d, pixels, free))
+    refused = torch.randn(1, 8, 3, refused_side, refused_side)
+    other = torch.randn(1, 8, 3, other_side, other_side)
+    monkeypatch.setattr(loader, "reserving_at_most", lambda device, budget: nullcontext())
+
+    def decode(latent):
+        return loader.decode_latent(decoder, latent, 1280 * MIB, torch.Generator().manual_seed(1), limit_cache=True)
+
+    full, other_full = decode(refused), decode(other)
     _refuse_tiled_decodes(monkeypatch, decoder, refusals=1)
+    smaller = decode(refused)
+    assert not torch.equal(smaller, full)
+    for _ in range(4):
+        assert torch.equal(decode(other), other_full)
+    assert torch.equal(decode(refused), smaller)
+
+
+@pytest.mark.parametrize(("refuses", "first_budgets_gib", "logged_shares"), [
+    (lambda window, budget: window == 0 and budget > 6 << 30, [8, 6, 6, 6, 6, 8], ["0.75", "1.00"]),
+    (lambda window, budget: budget > 6 << 30, [8, 6, 6, 6, 6, 8, 6, 6, 6, 6, 6, 6, 6, 6, 8],
+     ["0.75", "1.00", "0.75", "1.00", "0.75"]),
+], ids=("one_time_squeeze", "gpu_needs_more_than_the_estimate"))
+def test_a_refused_decode_lowers_the_later_windows_budgets_until_clean_windows_raise_them_again(
+    monkeypatch, memory_records, refuses, first_budgets_gib, logged_shares
+):
+    decoder = _tiny_decoder()
+    planned: list[list[int]] = []
+    choose = loader._decode_tiling
+    monkeypatch.setattr(loader, "_decode_tiling", lambda d, pixels, free: planned[-1].append(free) or choose(d, pixels, free))
+    tiled_decode = decoder.tiled_decode
+
+    def gpu(latent, tiling, generator):
+        if refuses(len(planned) - 1, planned[-1][-1]):
+            raise torch.OutOfMemoryError("CUDA out of memory")
+        return tiled_decode(latent, tiling, generator)
+
+    monkeypatch.setattr(decoder, "tiled_decode", gpu)
     latent = torch.randn(1, 8, 3, 3, 4)
 
-    for _ in range(2):
+    for _ in first_budgets_gib:
+        planned.append([])
         loader.decode_latent(decoder, latent, 8 << 30, torch.Generator().manual_seed(1), limit_cache=False)
 
-    first, retried, later = budgets
-    assert retried < first == 8 << 30 and later == retried
+    assert [budgets[0] >> 30 for budgets in planned] == first_budgets_gib
+    assert [record.outcome for record in memory_records("decode share")] == logged_shares
 
 
-@pytest.mark.parametrize("free_bytes", (8 << 30, 1 << 30), ids=("roomy", "no_tile_fits"))
-def test_a_decode_refused_down_to_the_smallest_tile_raises_out_of_memory(monkeypatch, free_bytes):
+@pytest.mark.parametrize(("lowered", "after"), [(0, 3), (3, 3)], ids=("large_tile_refused", "share_below_minimum"))
+def test_smallest_tiles_keep_the_window_limit_until_it_refuses_them(monkeypatch, lowered, after):
+    """#1021: the full budget fits a whole window. A lowered share can fall below even the smallest tiles.
+    Only the final uncapped decode succeeds, with the original noise. The share falls a step per quarter taken
+    off the tile budget, so the next window starts in the tiles this one reached; the uncapped try, which no
+    share avoids, leaves it alone."""
     decoder = _tiny_decoder()
-    _refuse_tiled_decodes(monkeypatch, decoder, refusals=100)
+    latent = torch.randn(1, 8, 3, 3, 4)
+    reference = loader.decode_latent(decoder, latent, GIB, torch.Generator().manual_seed(1), limit_cache=False)
+    if lowered:
+        decoder.budget_shares[96, 128] = diffusion_tiling.DecodeShare(lowered=lowered, refused_windows=1)
+
+    @contextmanager
+    def refuse_under_limit(device, budget):
+        with monkeypatch.context() as limited:
+            _refuse_tiled_decodes(limited, decoder, refusals=1)
+            yield
+
+    monkeypatch.setattr(loader, "reserving_at_most", refuse_under_limit)
+    video = loader.decode_latent(decoder, latent, 2 * GIB, torch.Generator().manual_seed(1), limit_cache=True)
+
+    assert torch.equal(video, reference)
+    assert decoder.budget_shares[96, 128].lowered == after
+
+
+@pytest.mark.parametrize(("free_bytes", "limit_cache", "refusals"), [
+    (8 * GIB, False, 100), (GIB, True, 1), (2 * GIB, True, 3),
+], ids=("in_process", "no_tile_fits", "large_then_small_then_uncapped"))
+def test_a_decode_refused_down_to_the_smallest_tile_raises_out_of_memory(monkeypatch, free_bytes, limit_cache, refusals):
+    decoder = _tiny_decoder()
+    monkeypatch.setattr(loader, "reserving_at_most", lambda device, budget: nullcontext())
+    _refuse_tiled_decodes(monkeypatch, decoder, refusals=refusals)
 
     with pytest.raises(torch.OutOfMemoryError):
-        loader.decode_latent(decoder, torch.randn(1, 8, 3, 3, 4), free_bytes, torch.Generator().manual_seed(1), limit_cache=False)
+        loader.decode_latent(decoder, torch.randn(1, 8, 3, 3, 4), free_bytes, torch.Generator().manual_seed(1),
+                             limit_cache=limit_cache)
 
 
 @requires_gpu
-@pytest.mark.parametrize(("limit_cache", "over_budget", "capped"), [
-    (True, False, True), (True, True, False), (False, False, False),
-], ids=("beside_another_process", "no_tile_fits", "in_this_process"))
+@pytest.mark.parametrize(("limit_cache", "budget", "capped"), [
+    (True, "roomy", True), (True, "no_tile_fits", False), (True, "smallest_tiles_refused", False),
+    (False, "roomy", False),
+], ids=("beside_another_process", "no_tile_fits", "smallest_tiles_refused", "in_this_process"))
 def test_a_decode_caches_at_most_its_budget_less_the_safety_beside_another_process(
-    monkeypatch, limit_cache, over_budget, capped
+    monkeypatch, limit_cache, budget, capped
 ):
     """A decode that frees a block and then needs a slightly bigger one grows the cache past both, unless
-    it is held to the budget less ``DECODE_TILE_SAFETY``; a window no tile fits keeps the whole GPU (#973)."""
+    it is held to the budget less ``DECODE_TILE_SAFETY``; a window no tile fits keeps the whole GPU (#973), and
+    so does one in the smallest tiles once the limit refused them, with no smaller tiles to decode in (#1021)."""
     device = torch.device("cuda:0")
     decoder = _tiny_decoder()
-    free_bytes = DECODE_TILE_SAFETY.bytes if over_budget else DECODE_TILE_SAFETY.bytes + GIB
+    free_bytes = {
+        "roomy": DECODE_TILE_SAFETY.bytes + GIB,
+        "no_tile_fits": DECODE_TILE_SAFETY.bytes,
+        "smallest_tiles_refused": _least_budget_with_a_tile_plan(decoder, 17, 96, 128),
+    }[budget]
 
     def fragmenting_decode(decoder, latent, pixels, tiling, generator):
         torch.empty(600 << 20, dtype=torch.uint8, device=device)
@@ -850,6 +987,28 @@ def test_a_decode_caches_at_most_its_budget_less_the_safety_beside_another_proce
 
     assert (torch.cuda.max_memory_reserved(device) - reserved <= GIB) == capped
     torch.empty(3 * GIB, dtype=torch.uint8, device=device)
+
+
+@requires_gpu
+def test_a_lowered_decode_share_keeps_the_cache_limit_of_the_whole_budget(monkeypatch):
+    """#1021: tiles planned for a lowered share still decode beside the memory the GPU has. A cache limit that
+    shrinks with the share refuses a decode the GPU has room for, and each such refusal lowers the share again."""
+    device = torch.device("cuda:0")
+    decoder = _tiny_decoder()
+    decoder.budget_shares[96, 128] = diffusion_tiling.DecodeShare(lowered=2, refused_windows=1)
+
+    def decode_over_the_tile_estimate(decoder, latent, pixels, tiling, generator):
+        torch.empty(2 * GIB, dtype=torch.uint8, device=device)
+        return torch.zeros(1, 3, *pixels)
+
+    monkeypatch.setattr(loader, "_decode_in_tiles", decode_over_the_tile_estimate)
+    torch.empty(1, device=device)
+    torch.cuda.empty_cache()
+
+    loader.decode_latent(decoder, torch.randn(1, 8, 3, 3, 4, device=device), DECODE_TILE_SAFETY.bytes + 3 * GIB, None,
+                         limit_cache=True)
+
+    assert decoder.budget_shares[96, 128].lowered == 2
 
 
 def _least_budget_with_a_tile_plan(decoder: DiffusionVideoDecoder, frames: int, height: int, width: int) -> int:
@@ -929,6 +1088,24 @@ def test_tiny_decoder_multi_tile_decode_is_seeded_and_shaped():
     assert torch.isfinite(pixels).all()
     assert torch.equal(pixels, torch.cat(decode(1), dim=2))
     assert not torch.equal(pixels, torch.cat(decode(2), dim=2))
+
+
+def test_spatial_tiles_hold_only_one_stage_4_result_at_a_time(monkeypatch):
+    decoder = _tiny_decoder()
+    stage_4 = decoder.forward_stage_4
+    live = weakref.WeakSet()
+    peak = 0
+
+    def track_live_tiles(*args, **kwargs):
+        nonlocal peak
+        tile = stage_4(*args, **kwargs)
+        live.add(tile)
+        peak = max(peak, len(live))
+        return tile
+
+    monkeypatch.setattr(decoder, "forward_stage_4", track_live_tiles)
+    loader.decode_latent(decoder, torch.randn(1, 8, 3, 3, 4), GIB, torch.Generator().manual_seed(1), limit_cache=False)
+    assert peak == 1
 
 
 def test_decode_latent_frees_activations_left_in_reference_cycles(monkeypatch):

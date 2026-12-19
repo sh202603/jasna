@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Literal, Sequence, Tuple
 
 import torch
 
 from jasna.gpu_memory import log_memory_decision
-from jasna.memory_costs import DECODE_TILE_SAFETY
+from jasna.memory_costs import (
+    DECODE_SHARE_MAX_DOUBLINGS, DECODE_SHARE_RAISE_AFTER, DECODE_TILE_SAFETY, REFUSAL_RETRY_SHARE,
+)
 from jasna.models.ltx_vae.tiling import (
     VIDEO_SCALE_FACTORS,
     DimensionInterval,
@@ -36,6 +38,35 @@ ResizeAxisMode = Literal["repeat_last", "symmetric"]
 # tokens x channels x bf16, so 3 keeps a margin; 5 made 8 GB cards tile every full window (+22-46 %).
 _STAGE5_MEM_COEF: float = 3
 _ELEMENT_SIZE: int = 2
+
+
+@dataclass(frozen=True)
+class DecodeShare:
+    """Tile budget history for one canvas. ``lowered`` counts budget steps below the full share,
+    ``clean`` counts windows since the last change and ``refused_windows`` counts windows that
+    needed a smaller tile budget."""
+
+    lowered: int = 0
+    clean: int = 0
+    refused_windows: int = 0
+
+    @property
+    def fraction(self) -> float:
+        return REFUSAL_RETRY_SHARE.fraction**self.lowered
+
+
+def decode_share_after(share: DecodeShare, budget_steps: int) -> DecodeShare:
+    """Keep the tile budget reached on retry. Repeated refusals double the wait for each
+    recovery step up to a fixed maximum."""
+    if budget_steps:
+        return DecodeShare(share.lowered + budget_steps, 0, share.refused_windows + 1)
+    if not share.lowered:
+        return share
+    clean = share.clean + 1
+    doublings = min(share.refused_windows - 1, DECODE_SHARE_MAX_DOUBLINGS.value)
+    if clean >= DECODE_SHARE_RAISE_AFTER.value << doublings:
+        return replace(share, lowered=share.lowered - 1, clean=0)
+    return replace(share, clean=clean)
 
 
 def stage4_feature_bytes(
@@ -84,6 +115,7 @@ def recommended_decode_tiling_config(
     *,
     tile_halos: Tuple[Tuple[int, int, int], Tuple[int, int, int]],
     pixel_scale: SpatioTemporalScaleFactors,
+    min_latent_shape: Tuple[int, int, int],
     min_tile_size_s4: Tuple[int, int, int],
     patch_size: int,
     height: int,
@@ -110,6 +142,12 @@ def recommended_decode_tiling_config(
     min_t_px, min_h_px, min_w_px = smallest.frames.tile_size, smallest.height.tile_size, smallest.width.tile_size
     step_t, step_h, step_w = _decode_tile_steps(pixel_scale)
 
+    # tiled_decode pads the latent before both stage 4 and the tile split.
+    window = f"{num_frames}x{height}x{width}"
+    min_t, min_h, min_w = min_latent_shape
+    num_frames = max(num_frames, (min_t - 1) * VIDEO_SCALE_FACTORS.time + 1)
+    height = max(height, min_h * VIDEO_SCALE_FACTORS.height)
+    width = max(width, min_w * VIDEO_SCALE_FACTORS.width)
     s4_feat_bytes = stage4_feature_bytes(
         height=height,
         width=width,
@@ -145,7 +183,7 @@ def recommended_decode_tiling_config(
     scored = tiles_fitting(usable)
 
     def decided(outcome: str) -> None:
-        log_memory_decision("decode tiles", outcome, window=f"{num_frames}x{height}x{width}", budget=free_bytes,
+        log_memory_decision("decode tiles", outcome, window=window, budget=free_bytes,
                             safety=DECODE_TILE_SAFETY.bytes, stage4=s4_feat_bytes)
 
     if not scored:

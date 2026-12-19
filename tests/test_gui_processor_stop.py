@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +12,7 @@ from jasna.gui.models import DEFAULT_OUTPUT_PATTERN, AppSettings, JobItem, JobSt
 from jasna.gui.processor import ProgressUpdate
 from factories import gpu_reading, gui_processor, job_queue, video_metadata
 
-pytestmark = pytest.mark.usefixtures("no_gpu_cleanup", "user_config_dir")
+pytestmark = pytest.mark.usefixtures("stub_processor_gpu", "user_config_dir")
 
 
 def _run_queue(processor, jobs, tmp_path, settings, output_pattern="{original}_restored.mp4"):
@@ -272,6 +275,34 @@ def _queued_jobs(app, tmp_path, *names):
         (tmp_path / name).touch()
     app._queue_panel.add_jobs(JobItem(path=tmp_path / name) for name in names)
     return app._queue_panel.get_jobs()
+
+
+@pytest.mark.parametrize(("ranges", "warning"), [(False, "pause_saving_video"), (True, "pause_saving_ranges")])
+def test_pause_during_ltx_saving_explains_what_will_restart(jasna_app, tmp_path, monkeypatch, ranges, warning):
+    from jasna.locales import t
+    from jasna.progressbar import StageProgress
+    from jasna.segments import SegmentRange
+
+    job, next_job = _queued_jobs(jasna_app, tmp_path, "first.mp4", "second.mp4")
+    job.begin_processing(0.0)
+    if ranges:
+        job.set_found_segments((SegmentRange(1.0, 3.0),))
+    bar = jasna_app._control_bar
+    questions = []
+    monkeypatch.setattr("jasna.gui.control_bar.messagebox.askyesno",
+                        lambda title, message, **kwargs: questions.append(message) or False)
+    bar.set_callbacks(on_stop=lambda: pytest.fail("Declining the pause stopped the job"))
+
+    jasna_app._handle_progress(ProgressUpdate(
+        job_id=job.id, status=JobStatus.PROCESSING, resumable=True, stage=StageProgress("compose", 4, 4, 0.6, 12.0),
+    ))
+    bar._handle_stop()
+    job.end_processing(JobStatus.COMPLETED, 1.0)
+    next_job.begin_processing(1.0)
+    jasna_app._handle_progress(ProgressUpdate(job_id=next_job.id, status=JobStatus.PROCESSING, resumable=True))
+    bar._handle_stop()
+
+    assert questions == [t(warning), t("pause_confirm")]
 
 
 def _run_job_in_app(app, job, ending, percent=0.0):

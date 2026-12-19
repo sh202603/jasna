@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """What an LTX run keeps on disk between passes and to resume: each span's track plans and each
 window's latents."""
 
@@ -103,6 +106,15 @@ def read_plans(path: Path) -> SavedPlans | None:
 def saved_frames(span: LtxSpan, directory: Path) -> int:
     with np.load(plan_path(span, directory), allow_pickle=False) as arrays:
         return int(arrays["frames"])
+
+
+def saved_pts(span: LtxSpan, directory: Path) -> np.ndarray | None:
+    """Only unique, increasing scan timestamps identify a frame after seeking. Older plans have none."""
+    with np.load(plan_path(span, directory), allow_pickle=False) as arrays:
+        pts = arrays.get("pts")
+        if pts is None or pts.shape != (int(arrays["frames"]),) or np.any(pts[1:] <= pts[:-1]):
+            return None
+        return pts
 
 
 def span_stores(span: LtxSpan, directory: Path, kind: str) -> tuple[LatentStore, ...]:

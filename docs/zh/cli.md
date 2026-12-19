@@ -85,17 +85,31 @@ $env:TEMP = 'Z:\Temp'
 ### 只查找马赛克，不修复
 
 `--scan-output` 只查找马赛克，并把位置写入 JSON 文件，不做修复。它用你的检测模型和
-`--detection-score-threshold` 每秒检查一帧。
+`--detection-score-threshold`，默认每秒检查一帧。要找到一闪而过的马赛克，
+可用 `--scan-interval 0.25` 每 0.25 秒检查一次，或设为 `0` 逐帧检查。
 
 ```bash
-jasna --input video.mp4 --scan-output video.scan.json
+jasna --input video.mp4 --scan-output video.scan.json --scan-interval 0.25
 ```
+
+`--scan-interval` 只能与 `--scan-output` 一起使用。Jasna 会根据每个视频的帧率，
+将间隔换算为最接近的整数帧数（至少一帧）。JSON 中的 `interval` 记录实际间隔，单位为秒。
 
 文件包含：`jasna`（版本）、`input`、`duration`、`fps`、`width`、`height`、
 `detection_model`、`detection_score_threshold`、`interval`（检查间隔，秒）、
 `samples`（每个检查帧的时间 `t`、最高 `score`，以及最大马赛克的 `size`，即占视频高度的比例，VR 为单眼高度）
 和 `ranges`（以秒为单位的 `start` 和 `end`，与 `--segments` 的格式相同，以及 `max_size`）。
-低于阈值的样本也会保留，因此无需重新扫描就能试用其他阈值。
+每个样本都保留 `score`，因此无需重新扫描就能试用更高的阈值。`size` 和 `boxes`
+只统计高于扫描时 `detection_score_threshold` 的马赛克，要试用更低的阈值需要重新扫描。
+
+检测到马赛克的样本还包含 `boxes`，按边界框的最长边从大到小排列。
+每个框的 `[左边距, 上边距, 宽度, 高度]` 都以整个画面的宽度或高度为基准，
+用比例表示。VR 视频以包含双眼的完整画面为准。边界框来自 160×90 的扫描遮罩，
+位置为近似值，相接的区域可能合并到同一个框中。
+
+```json
+{"t": 13.013, "score": 0.93, "size": 0.2, "boxes": [[0.4, 0.5, 0.1, 0.2]]}
+```
 
 当 `--input` 是文件夹时，`--scan-output` 也是文件夹，每个视频写一个
 `<视频名>.scan.json`；图片会被跳过。不能与 `--output` 或 `--codec`、`--segments`、

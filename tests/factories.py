@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Builders shared by tests that need a SessionConfig, a Pipeline, or test media."""
 from __future__ import annotations
 
 import logging
+import os
 import re
 import struct
 import subprocess
@@ -23,6 +27,7 @@ import numpy as np
 import torch
 from av.video.reformatter import Colorspace as AvColorspace, ColorRange as AvColorRange
 
+from jasna import os_utils
 from jasna.blend_buffer import BlendBuffer
 from jasna.frame_queue import FrameQueue
 from jasna.gpu_memory import MIB, GpuReading, MemoryRecord, Value
@@ -36,6 +41,37 @@ from jasna.pipeline_threads import PassContext
 from jasna.os_utils import resolve_executable
 from jasna.session_config import SessionConfig
 from jasna.session_factory import RestorationSession, build_pipeline, build_restoration_session
+
+
+def block_file_opens(monkeypatch, path: Path, count: int, platform: str) -> None:
+    real_open = Path.open
+    busy = iter(range(count))
+
+    def open_while_busy(self, mode="r", *args, **kwargs):
+        if self == path and mode in ("r+b", "ab") and next(busy, None) is not None:
+            raise PermissionError(13, "The file is being used by another process")
+        return real_open(self, mode, *args, **kwargs)
+
+    _platform_without_busy_waits(monkeypatch, platform)
+    monkeypatch.setattr(Path, "open", open_while_busy)
+
+
+def block_file_replaces(monkeypatch, destination: Path, count: int, platform: str) -> None:
+    real_replace = os.replace
+    busy = iter(range(count))
+
+    def replace_while_busy(source, target, *args, **kwargs):
+        if Path(target) == destination and next(busy, None) is not None:
+            raise PermissionError(13, "The file is being used by another process")
+        return real_replace(source, target, *args, **kwargs)
+
+    _platform_without_busy_waits(monkeypatch, platform)
+    monkeypatch.setattr(os, "replace", replace_while_busy)
+
+
+def _platform_without_busy_waits(monkeypatch, platform: str) -> None:
+    monkeypatch.setattr(os_utils, "sys", MagicMock(wraps=sys, platform=platform))
+    monkeypatch.setattr(os_utils.time, "sleep", lambda seconds: None)
 
 
 def double_onnx(path: Path, shape: list) -> Path:
@@ -1338,6 +1374,23 @@ def write_scene_source(path: Path, scenes: Sequence[tuple[str, float]], *, fps: 
     return path
 
 
+def write_slow_then_fast_source(path: Path) -> Path:
+    """Variable-frame-rate H.264 MP4: 20 s of black at 10 fps, then 2 s of white at 60 fps. ffprobe
+    reports 10 fps (r_frame_rate) and about 14.5 fps on average, so the last 2 s hold more frames
+    than either rate predicts."""
+    subprocess.run(
+        [
+            resolve_executable("ffmpeg"), "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:size=160x96:rate=10:duration=20",
+            "-f", "lavfi", "-i", "color=c=white:size=160x96:rate=60:duration=2",
+            "-filter_complex", "[0:v]settb=1/600[slow];[1:v]settb=1/600[fast];[slow][fast]concat=n=2:v=1:a=0",
+            "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "0", "-g", "10", str(path),
+        ],
+        check=True,
+    )
+    return path
+
+
 class MarkedFrameDetector:
     """A detector for test frames that carry their own marks: it hands each batch on as its
     detections (``ltx_model_fakes`` reads the mosaic mark) and records the frame numbers."""
@@ -1378,6 +1431,9 @@ class NullProgressBar:
         self.total, self.n = total, 0
 
     def update(self, n):
+        self.n += n
+
+    def skip_frames(self, n):
         self.n += n
 
     def reuse(self, done, frames, windows):
@@ -1545,6 +1601,12 @@ def parsed_memory_record(line: str) -> MemoryRecord:
     match = _MEMORY_LINE.search(line)
     inputs = tuple((key, _memory_value(value)) for key, value in (item.split("=", 1) for item in match["inputs"].split()))
     return MemoryRecord(match["kind"], match["name"], inputs, _memory_value(match["outcome"]))
+
+
+def logged_memory_levels(caplog, name: str) -> list[int]:
+    """The log level of every memory record called ``name`` that ``caplog`` captured."""
+    return [entry.levelno for entry in caplog.records
+            if _MEMORY_LINE.search(entry.getMessage()) and parsed_memory_record(entry.getMessage()).name == name]
 
 
 def logged_memory_records(caplog, name: str) -> list[MemoryRecord]:

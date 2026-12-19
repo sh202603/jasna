@@ -1,9 +1,20 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+import logging
+import sys
+from unittest.mock import MagicMock
+
+import psutil
 import torch
 import pytest
 from safetensors.torch import save_file
 
 from conftest import requires_gpu
-from factories import GPU_REFUSALS, ReadObserver, block_store, gpu_reading, illegal_memory_access
+from factories import (
+    GPU_REFUSALS, ReadObserver, block_store, gpu_reading, illegal_memory_access, logged_memory_levels,
+)
+from jasna import gpu_memory
 from jasna.gpu_memory import MIB
 from jasna.ltx.blocks import BlockStore, OpaqueBlockStore
 from jasna.ltx.model_files import PlaceholderTensors, open_tensors
@@ -199,24 +210,36 @@ def test_resident_blocks_are_sized_from_the_free_vram_after_the_cache_is_returne
     ]
 
 
-def test_window_groups_log_the_free_vram_and_the_cache_they_were_cut_from(tmp_path, monkeypatch, memory_records):
+@pytest.mark.parametrize(("free", "cached", "outcome", "levels"), [
+    (5 << 30, 2 << 30, "3", [logging.DEBUG, logging.DEBUG]),
+    (0, 0, "1+1+1", [logging.INFO, logging.DEBUG]),
+], ids=["room-for-all", "memory-limited"])
+def test_window_groups_log_the_free_vram_and_the_cache_they_were_cut_from(
+    tmp_path, monkeypatch, memory_records, caplog, free, cached, outcome, levels
+):
+    """Each track's groups are logged; the info log gets only a job's first groups that memory split."""
+    gpu_memory.start_memory_log()
     path = _small_transformer_file(tmp_path / "small-transformer.safetensors")
     _without_compiling(monkeypatch)
     cut = []
     monkeypatch.setattr(sampler, "denoise_windows", lambda references, *_args, groups, **_kwargs: cut.append(groups) or list(references))
-    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 3 << 30)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: (1 << 30) + cached)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 1 << 30)
-    transformer = sampler.LtxTransformer(sampler.TransformerSource(path), torch.device("cpu"), lambda device: gpu_reading(5 << 30))
+    vram = {"free": 5 << 30}
+    transformer = sampler.LtxTransformer(sampler.TransformerSource(path), torch.device("cpu"), lambda device: gpu_reading(vram["free"]))
+    vram["free"] = free
     try:
-        transformer.denoise_chain([torch.zeros(1, 8, 2, 2, 2)] * 3, [1, 2, 3], 88, lambda _n: None)
+        for _ in range(2):
+            transformer.denoise_chain([torch.zeros(1, 8, 2, 2, 2)] * 3, [1, 2, 3], 88, lambda _n: None)
     finally:
         transformer.close()
 
-    (record,) = memory_records("window groups")
-    assert dict(record.inputs) == {
-        "free": 5 << 30, "view": 5 << 30, "total": 5 << 30, "cached": 2 << 30, "stg": False, "windows": "3", "tokens": "16"
+    first, _second = memory_records("window groups")
+    assert dict(first.inputs) == {
+        "free": free, "view": free, "total": free, "cached": cached, "stg": False, "windows": "3", "tokens": "16"
     }
-    assert record.outcome == "+".join(str(len(group)) for group in cut[0])
+    assert (first.outcome, logged_memory_levels(caplog, "window groups")) == (outcome, levels)
+    assert first.outcome == "+".join(str(len(group)) for group in cut[0])
 
 
 @pytest.mark.parametrize("refusal", [
@@ -275,6 +298,25 @@ def test_windows_streams_blocks_that_fit_in_the_remaining_commit(tmp_path, monke
     assert {(dict(record.inputs)["ram_left"], record.outcome) for record in memory_records("streamed blocks ram")} == {
         (1 << 30, "at least 0/4 resident")
     }
+
+
+@pytest.mark.parametrize(("ram_available", "warnings"), [(0, 1), (1 << 40, 0)], ids=("little_ram_free", "ram_free"))
+def test_streamed_blocks_larger_than_the_free_ram_warn_that_the_load_will_page(
+    tmp_path, monkeypatch, caplog, ram_available, warnings
+):
+    """Windows commits streamed blocks against the page file: with 189 MiB of RAM free a load took five minutes."""
+    path = _small_transformer_file(tmp_path / "small-transformer.safetensors")
+    monkeypatch.setattr(sampler, "is_frozen", lambda: True)
+    monkeypatch.setattr(sampler.T, "NUM_BLOCKS", 4)
+    _without_compiling(monkeypatch)
+    _native_store_refusing_more_resident_blocks_than(monkeypatch, 1, _native_resident_out_of_memory)
+    monkeypatch.setattr(sampler, "stream_budget", lambda ram, platform: stream_budget(ram, "win32"))
+    monkeypatch.setattr(sampler, "committable_bytes", lambda: 1 << 30)
+    memory = psutil.virtual_memory()._replace(available=ram_available)
+    monkeypatch.setattr(sampler.psutil, "virtual_memory", lambda: memory)
+    with caplog.at_level(logging.WARNING, logger=sampler.__name__):
+        sampler.LtxTransformer(sampler.TransformerSource(path), torch.device("cpu"), _twenty_gib_free).close()
+    assert sum("of RAM is free" in record.getMessage() for record in caplog.records) == warnings
 
 
 @pytest.mark.parametrize(("sizes", "host_bytes", "fewest"), [
@@ -497,6 +539,16 @@ def test_block_retry_checks_commit_again(monkeypatch):
     monkeypatch.setattr(BlockStore, "from_reader", allocate)
     with pytest.raises(sampler.NotEnoughRamError, match="more free RAM"):
         sampler._load_blocks(None, [], torch.device("cpu"), [512 * MIB] * 2, lambda: 2)
+
+
+def test_windows_counts_the_gpu_blocks_against_its_commit(monkeypatch):
+    """#1038: 26 of 48 blocks went to the GPU, the 22 for RAM fit the commit left, the 48 together did not."""
+    monkeypatch.setattr(sampler, "sys", MagicMock(wraps=sys, platform="win32"))
+    monkeypatch.setattr(sampler, "committable_bytes", lambda: 11290 * MIB)
+    monkeypatch.setattr(sampler, "_opaque_blocks", lambda reader: False)
+    monkeypatch.setattr(BlockStore, "from_reader", lambda *args, resident: pytest.fail("the load ran out of commit"))
+    with pytest.raises(sampler.NotEnoughRamError, match="1.0 GB more free RAM"):
+        sampler._load_blocks(None, [], torch.device("cpu"), [256 * MIB] * 48, lambda: 26)
 
 
 def test_recovery_keeps_each_window_separate_even_with_apparently_free_vram(tmp_path, monkeypatch):

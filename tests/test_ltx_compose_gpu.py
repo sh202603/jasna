@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """The LTX compose pass on the GPU: the colour-match histogram median against torch.quantile, the
 frame loop's streams and the compose kernels against the Torch path."""
 
@@ -81,7 +84,7 @@ def test_compose_span_reads_and_decodes_on_threads_of_their_own_below_the_frame_
     monkeypatch.setattr(compose_pass, "composite_frame", lambda source, candidates, *, feather, projector: source)
     span = ltx_spans.LtxSpan(frames, (ltx_spans.LtxSegment(*ltx_spans.WHOLE_VIDEO_PTS, 0),), Writer)
     compose_pass.compose_span(
-        span, [[plan]], None, [_latents(tmp_path, 1)], [LatentStore(tmp_path, "reference")], frame_h=64, batch_size=6,
+        span, [[plan]], None, [_latents(tmp_path, 1)], [LatentStore(tmp_path, "reference")], frame_h=64,
         budget=lambda canvas: 0, device=device, bar=NullProgressBar(), cancel=threading.Event(), super_res=None,
         projector=None,
         decode_stream=torch.cuda.Stream(device), frame_stream=torch.cuda.Stream(device, priority=-1),

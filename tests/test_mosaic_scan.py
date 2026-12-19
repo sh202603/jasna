@@ -1,18 +1,25 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
-import pytest
-
+import json
 from fractions import Fraction
-from conftest import requires_gpu
-from factories import BrightnessDetector, video_metadata, write_scene_source
+from unittest.mock import patch
 
 import numpy as np
+import pytest
 
-from jasna.gui.mosaic_scan import MosaicScanResult, _ScanTensorCollector
+from conftest import requires_gpu
+from factories import BrightnessDetector, run_cli, video_metadata, write_scene_source, write_slow_then_fast_source
+
+from jasna.gui.models import AppSettings
+from jasna.gui.mosaic_scan import MosaicScanResult, MosaicScanWorker, ScanCompleted, ScanProgress, _ScanTensorCollector
 from jasna.mosaic_scan import (
+    MosaicRegions,
     MosaicSamples,
     mosaic_boxes,
-    mosaic_sizes,
+    mosaic_regions,
     scan_report,
     scan_sample_stride,
     segments_from_scores,
@@ -24,11 +31,11 @@ STANDARD = SegmentRestoration("basicvsrpp", None)
 
 
 def test_stride_follows_fps():
-    assert scan_sample_stride(29.97) == 30
+    assert scan_sample_stride(29.97, seconds=1.0) == 30
     assert scan_sample_stride(60.0, seconds=0.5) == 30
     assert scan_sample_stride(30.0, seconds=0.0) == 1
-    assert scan_sample_stride(1.0) == 1
-    assert scan_sample_stride(0.1) == 1
+    assert scan_sample_stride(1.0, seconds=1.0) == 1
+    assert scan_sample_stride(0.1, seconds=1.0) == 1
 
 
 def test_consecutive_hits_merge_into_one_range():
@@ -134,7 +141,7 @@ def test_scan_collector_recycles_gpu_chunk_when_free_memory_reaches_reserve(monk
         gpu_memory, "read_gpu_memory", lambda device: gpu_reading(free.pop(0) if len(free) > 1 else free[0])
     )
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
-    monkeypatch.setattr(mosaic_scan, "SCAN_SPILL_CHUNK_BYTES", 16)
+    monkeypatch.setattr(mosaic_scan, "SCAN_SPILL_CHUNK_BYTES", 8)
     spills = []
     collector = _ScanTensorCollector(
         capacity=10,
@@ -144,9 +151,8 @@ def test_scan_collector_recycles_gpu_chunk_when_free_memory_reaches_reserve(monk
         on_spill=lambda: spills.append(True),
     )
     collector.add(
-        torch.tensor([0.1, 0.2, 0.3, 0.4]),
+        [0.1, 0.2, 0.3, 0.4],
         torch.arange(16, dtype=torch.uint8).reshape(4, 2, 2),
-        count=4,
     )
     scores, masks = collector.finish()
 
@@ -154,6 +160,26 @@ def test_scan_collector_recycles_gpu_chunk_when_free_memory_reaches_reserve(monk
     assert scores == pytest.approx((0.1, 0.2, 0.3, 0.4))
     assert torch.equal(masks, torch.arange(16, dtype=torch.uint8).reshape(4, 2, 2))
     assert [record.outcome for record in memory_records("scan masks")] == ["gpu", "host"]
+
+
+@pytest.mark.parametrize("free", [10**12, 0], ids=["gpu", "host"])
+def test_scan_collector_keeps_samples_beyond_its_estimated_capacity(monkeypatch, free):
+    import torch
+
+    from factories import gpu_reading
+    from jasna import gpu_memory
+
+    monkeypatch.setattr(gpu_memory, "read_gpu_memory", lambda device: gpu_reading(free))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    collector = _ScanTensorCollector(capacity=3, mask_hw=(2, 2), batch_size=2, device="cpu", on_spill=lambda: None)
+    masks = torch.arange(28, dtype=torch.uint8).reshape(7, 2, 2)
+    for start in range(0, 7, 2):
+        collector.add([index / 10 for index in range(start, min(start + 2, 7))], masks[start:start + 2])
+
+    scores, kept = collector.finish()
+
+    assert scores == pytest.approx([index / 10 for index in range(7)])
+    assert torch.equal(kept, masks)
 
 
 def test_add_many_is_single_undo_step():
@@ -198,10 +224,11 @@ def test_mosaic_size_is_the_longest_side_of_the_biggest_mosaic_in_frame_heights(
     masks[1, 10:19, 10:15] = 1
     masks[1, 50:56, 100:150] = 1
     masks[2, 0:45, 0:2] = 1
-    sizes = mosaic_sizes(masks, frame_width=1920, frame_height=1080, stereo=None)
-    assert sizes[0] == 0.0
-    assert sizes[1] == pytest.approx(50 / 160 * 16 / 9)
-    assert sizes[2] == pytest.approx(0.5)
+    regions = list(mosaic_regions(masks, frame_width=1920, frame_height=1080, stereo=None))
+    assert regions[0] == MosaicRegions(0.0, ())
+    assert regions[1].size == pytest.approx(50 / 160 * 16 / 9)
+    assert [box.left for box in regions[1].boxes] == [100 / 160, 10 / 160]
+    assert regions[2].size == pytest.approx(0.5)
 
 
 def test_top_bottom_vr_mosaic_size_counts_in_eye_heights():
@@ -209,8 +236,9 @@ def test_top_bottom_vr_mosaic_size_counts_in_eye_heights():
 
     masks = np.zeros((1, 100, 50), dtype=np.uint8)
     masks[0, 60:85, 10:20] = 1
-    sizes = mosaic_sizes(masks, frame_width=1920, frame_height=3840, stereo=StereoLayout("tb", 1920, 3840))
-    assert sizes == pytest.approx((0.5,))
+    (regions,) = mosaic_regions(masks, frame_width=1920, frame_height=3840, stereo=StereoLayout("tb", 1920, 3840))
+    assert regions.size == pytest.approx(0.5)
+    assert regions.boxes[0].top == 0.6
 
 
 LTX = SegmentRestoration("ltx", 7)
@@ -260,7 +288,7 @@ def test_scan_batches_time_each_frame_and_drop_the_padding():
     detector = BrightnessDetector()
 
     scanned = [
-        (times, [round(score * 255) for score in scores.tolist()], masks.shape)
+        (times, [round(score * 255) for score in scores], masks.shape)
         for times, scores, masks in scan_batches(detector, reader)
     ]
 
@@ -272,10 +300,14 @@ def test_scan_batches_time_each_frame_and_drop_the_padding():
 
 
 def test_scan_report_keeps_every_sample_and_merges_hits_into_ranges():
+    masks = np.zeros((7, 90, 160), dtype=np.uint8)
+    masks[1, 1:12, -1:] = 1
+    masks[2, :27, :10] = 1
+    masks[5, -18:, :5] = 1
     samples = MosaicSamples(
         times=(0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
         scores=(0.1, 0.9, 0.8, 0.2, 0.1, 0.95, 0.1),
-        sizes=(0.0, 0.12345, 0.3, 0.0, 0.0, 0.2, 0.0),
+        regions=tuple(mosaic_regions(masks, frame_width=1920, frame_height=1080, stereo=None)),
         stride=1.0,
     )
     metadata = video_metadata(fps=30, num_frames=300, video_width=1920, video_height=1080)
@@ -295,12 +327,68 @@ def test_scan_report_keeps_every_sample_and_merges_hits_into_ranges():
         "detection_score_threshold": 0.5,
         "interval": 1.0,
     }
-    assert report["samples"][1] == {"t": 1.0, "score": 0.9, "size": 0.123}
+    assert report["samples"][1] == {
+        "t": 1.0, "score": 0.9, "size": 0.122, "boxes": [[0.99375, 0.01111, 0.00625, 0.12222]],
+    }
     assert len(report["samples"]) == 7
     assert report["ranges"] == [
         {"start": 0.5, "end": 3.5, "max_size": 0.3},
         {"start": 4.5, "end": 6.5, "max_size": 0.2},
     ]
+
+
+def test_scene_scan_consumes_scores_before_the_detector_reuses_its_buffer(monkeypatch, tmp_path):
+    import torch
+
+    from jasna import mosaic_scan
+
+    class ReusingDetector(BrightnessDetector):
+        def __init__(self):
+            super().__init__()
+            self.output = torch.empty(2)
+
+        def scan_scores_masks(self, frames, *, mask_hw):
+            scores, masks = super().scan_scores_masks(frames, mask_hw=mask_hw)
+            return self.output.copy_(scores), masks
+
+    def batches(*args, **kwargs):
+        yield 0, torch.zeros((2, 3, 2, 2), dtype=torch.uint8), [0.0, 0.1]
+        yield 0, torch.full((1, 3, 2, 2), 255, dtype=torch.uint8), [0.2]
+
+    monkeypatch.setattr(mosaic_scan, "split_sampled_batches", batches)
+    times, scores = mosaic_scan.scan_frame_scores(
+        ReusingDetector(), tmp_path / "scenes.mp4", video_metadata(fps=10, num_frames=3),
+        stereo=None, batch_size=2, device=torch.device("cpu"), decode_backend="auto",
+        deinterlace="off", disable_progress=True, on_progress=lambda *_: None,
+    )
+    assert times == (0.0, 0.1, 0.2)
+    assert scores == (0.0, 0.0, 1.0)
+
+
+@requires_gpu
+@pytest.mark.parametrize("options,interval,frames,hits", [
+    ([], 1.0, [0, 8, 16], []),
+    (["--scan-interval", "0.25"], 0.25, range(0, 20, 2), [0.5]),
+    (["--scan-interval", "0.3"], 0.25, range(0, 20, 2), [0.5]),
+    (["--scan-interval", "0"], 0.125, range(20), [0.5]),
+    (["--scan-interval", "2"], 2.0, [0, 16], []),
+])
+def test_cli_scan_interval_can_catch_a_single_bright_frame(tmp_path, options, interval, frames, hits):
+    source = write_scene_source(
+        tmp_path / "flash.mp4", [("black", 0.5), ("white", 0.125), ("black", 1.875)], fps=8,
+    )
+    weights = tmp_path / "det.onnx"
+    weights.touch()
+    output = tmp_path / "scan.json"
+    with patch("jasna.mosaic.detection_registry.build_detection_model", return_value=BrightnessDetector()):
+        run_cli([
+            "--input", str(source), "--scan-output", str(output), "--detection-model-path", str(weights), *options,
+        ])
+
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["interval"] == interval
+    assert [row["t"] for row in report["samples"]] == [frame / 8 for frame in frames]
+    assert [row["t"] for row in report["samples"] if row["score"] > 0.5] == hits
 
 
 @requires_gpu
@@ -334,7 +422,52 @@ def test_an_every_frame_scan_scores_each_frame_in_time_order(tmp_path):
 
 
 @requires_gpu
-def test_split_decoders_read_each_frame_once_in_their_own_part(tmp_path):
+@pytest.mark.parametrize("fps,stride,expected", [
+    (10, 0, range(17, 43)), (10, 0.5, range(17, 43, 5)), (30, 0, range(46, 124)),
+])
+def test_range_scan_keeps_video_times_and_only_scores_the_selection(tmp_path, fps, stride, expected):
+    from jasna.media.probe import get_video_meta_data
+
+    scenes = [("black", 2), ("white", 2), ("black", 2)]
+    source = write_scene_source(tmp_path / "scenes.mp4", scenes, fps=fps)
+    worker = MosaicScanWorker(
+        source, get_video_meta_data(str(source)), AppSettings(), stride_seconds=stride,
+        scan_range=SegmentRange(expected.start / fps, expected.stop / fps),
+    )
+    worker._scan(BrightnessDetector())
+    events = []
+    while not worker.events.empty():
+        events.append(worker.events.get_nowait())
+    finished = events[-1]
+    assert isinstance(finished, ScanCompleted) and not finished.stopped
+    assert finished.result.times == pytest.approx([frame / fps for frame in expected])
+    assert [score > 0.5 for score in finished.result.scores] == [2 <= frame / fps < 4 for frame in expected]
+    assert [event.fraction for event in events if isinstance(event, ScanProgress)][-1] == 1
+
+
+@requires_gpu
+def test_range_scan_of_a_variable_frame_rate_video_covers_every_frame_in_the_range(tmp_path):
+    from jasna.media.probe import get_video_meta_data
+
+    source = write_slow_then_fast_source(tmp_path / "slow_then_fast.mp4")
+    worker = MosaicScanWorker(
+        source, get_video_meta_data(str(source)), AppSettings(), stride_seconds=0, scan_range=SegmentRange(19.0, 22.0),
+    )
+    worker._scan(BrightnessDetector())
+    events = []
+    while not worker.events.empty():
+        events.append(worker.events.get_nowait())
+
+    finished = events[-1]
+    assert isinstance(finished, ScanCompleted) and not finished.stopped
+    slow, fast = [19 + frame / 10 for frame in range(10)], [20 + frame / 60 for frame in range(120)]
+    assert finished.result.times == pytest.approx(slow + fast)
+    assert [score > 0.5 for score in finished.result.scores] == [False] * 10 + [True] * 120
+
+
+@requires_gpu
+@pytest.mark.parametrize("scan_range,expected", [(None, range(60)), (SegmentRange(1.7, 4.3), range(17, 43))])
+def test_split_decoders_read_each_frame_once_in_their_own_part(tmp_path, scan_range, expected):
     import threading
 
     import torch
@@ -354,9 +487,10 @@ def test_split_decoders_read_each_frame_once_in_their_own_part(tmp_path):
         decode_backend="auto",
         deinterlace="off",
         stop=threading.Event(),
+        scan_range=scan_range,
     ))
 
     times = [[t for part, _batch, part_times in batches if part == index for t in part_times] for index in (0, 1)]
-    assert times[0] + times[1] == pytest.approx([frame / 10 for frame in range(60)])
+    assert times[0] + times[1] == pytest.approx([frame / 10 for frame in expected])
     assert max(times[0]) < 3.0 <= min(times[1])
     assert all(len(batch) == len(part_times) for _part, batch, part_times in batches)

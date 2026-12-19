@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 import logging
@@ -222,10 +225,12 @@ def keyframe_seek_pts(container, stream, target_pts: int) -> int:
     """The timestamp to seek ``stream`` to so demuxing starts at a keyframe shown at or before
     ``target_pts``. Most demuxers land a seek on such a keyframe. MPEG-TS seeks by decode time
     and takes every packet for a keyframe, so its seek lands mid-GOP, past a keyframe whose
-    B-frames delay its pts; there, step back until a keyframe shows up and seek to its decode time."""
+    B-frames delay its pts. A target a few frames before such a keyframe can also land on that
+    keyframe, shown after the target. In both cases, step back until a keyframe shown at or
+    before the target shows up and seek to its decode time."""
     container.seek(target_pts, stream=stream, backward=True)
     landing = next(demux_video(container, stream), None)
-    if landing is None or landing.is_keyframe:
+    if landing is None or (landing.is_keyframe and (landing.pts is None or landing.pts <= target_pts)):
         return target_pts
     step = round(1 / stream.time_base)
     while True:
@@ -248,6 +253,21 @@ def keyframe_seek_pts(container, stream, target_pts: int) -> int:
         if landing_dts is None or landing_dts > seek_pts:
             return seek_pts
         step *= 2
+
+
+def keyframe_pts_before(path: str, target_pts: int) -> int:
+    """The pts of the keyframe a decoder seeking to ``target_pts`` in ``path`` starts at, as the
+    readers seek (``keyframe_seek_pts``). ``target_pts`` when the seek fails or finds no packet with
+    a pts: the reader's own seek then decides, and falls back to reading when it fails too."""
+    try:
+        with av.open(path, metadata_errors="replace") as container:
+            stream = container.streams.video[0]
+            container.seek(keyframe_seek_pts(container, stream, target_pts), stream=stream, backward=True)
+            packet = next(demux_video(container, stream), None)
+    except av.FFmpegError as error:
+        logger.warning("Cannot find the keyframe before pts %d: %s", target_pts, error)
+        return target_pts
+    return target_pts if packet is None or packet.pts is None else packet.pts
 
 
 def idle_decoder_threads(codec_context: av.CodecContext) -> None:

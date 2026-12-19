@@ -8,16 +8,26 @@ instead, so they cover the whole video. This takes longer.
 
 ## Only the Scenes With Mosaics
 
-Turn on **Restore only scenes with mosaics** (under the restoration model), or
-use `--segments auto`. Jasna first finds the scenes with mosaics in each video,
-then restores only those and copies the rest:
+Turn on **Restore only scenes with mosaics** under the restoration model
+when long stretches of the video have no mosaics. Jasna selects the scenes
+for each video in the queue. On the command line, use `--segments auto`.
 
 ```bash
 jasna --input videos/ --output restored/ --segments auto
 ```
 
-Finding scenes adds a scan. If mosaics occur throughout the video, restoring
-the whole video can be faster.
+**What changes?** Normally Jasna restores only the mosaic areas but re-encodes
+the whole video. If only the second half has mosaics, this option lets Jasna
+copy the first half, restore the second and join them in one file. It may
+re-encode a few seconds near the join.
+
+**Why does LTX still run Step 1?** The extra scan checks every frame to find
+**when** mosaics appear. It saves only the time ranges, just as if you had
+selected them in the editor. Step 1 finds **where** each mosaic is in those
+frames so LTX knows which areas to restore.
+
+If mosaics appear throughout the video, there's little to copy and the extra
+scan can make the job slower.
 
 - If the scan finds no mosaics, Jasna skips the video. Your own ranges take priority.
 - In the GUI, the found ranges stay with the video in the queue, so you can
@@ -59,12 +69,17 @@ Open it with the scissors button on a video in the queue.
 
 The editor can find the mosaic scenes for you.
 
-1. Choose a detection model and how often to check: every frame (most
-   accurate) or every 0.25–2 seconds (faster).
-2. Click **Scan video**. Found ranges show in amber on the timeline.
-3. Move the **Detection threshold** slider to change what counts as found.
-4. **Add all ranges** turns the amber ranges into purple ranges, which are
-   restored.
+1. Choose a detection model. Check every frame for the most accuracy or
+   every 0.25–2 seconds for a faster scan.
+2. To check one scene, select its purple range on the timeline and click
+   **Scan selected range**. To check the whole video, click **Scan video**.
+3. Review the amber marks. Move **Detection threshold** to adjust the results.
+4. After a range scan, **Keep detected parts** replaces only the selected
+   range. Each part keeps the original model and seed. Press **Ctrl+Z** to
+   undo the change. After a whole-video scan, **Add all ranges** adds the
+   detected scenes to your selection.
+
+Stopping a range scan or finding no mosaics leaves the selected range intact.
 
 - **Show masks in preview** draws the found mosaics in red, with their size
   (longest side as % of the video height).

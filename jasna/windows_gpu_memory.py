@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """GPU memory figures only Windows can give: NVML's device-wide free VRAM (NVIDIA) and the
 VRAM budget Windows gives this process (DXGI). ``jasna.accelerator`` decides when to read them."""
 
@@ -11,17 +14,25 @@ import uuid
 import psutil
 import torch
 
+from jasna.accelerator import gpu_pci_address
+
+_NVML_ERROR_NOT_FOUND = 6
+
 
 class _NvmlMemory(ctypes.Structure):
     _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
 
 
 @functools.cache
-def _nvml_device(uuid: str):
+def _nvml_device(uuid: str, pci_address: str):
     nvml = ctypes.WinDLL("nvml.dll")
     _nvml_check(nvml, nvml.nvmlInit_v2())
     handle = ctypes.c_void_p()
-    _nvml_check(nvml, nvml.nvmlDeviceGetHandleByUUID(f"GPU-{uuid}".encode(), ctypes.byref(handle)))
+    status = nvml.nvmlDeviceGetHandleByUUID(f"GPU-{uuid}".encode(), ctypes.byref(handle))
+    if status == _NVML_ERROR_NOT_FOUND:
+        # Some drivers give CUDA and NVML different UUIDs for the same GPU (#1008).
+        status = nvml.nvmlDeviceGetHandleByPciBusId_v2(pci_address.encode(), ctypes.byref(handle))
+    _nvml_check(nvml, status)
     return nvml, handle
 
 
@@ -43,7 +54,7 @@ def _nvml_memory(device: torch.device):
     to compare NVML's total against CUDA's (``_nvml_total_disagrees_with_cuda``), so the query
     is not repeated at each call site."""
     props = torch.cuda.get_device_properties(device)
-    nvml, handle = _nvml_device(str(props.uuid))
+    nvml, handle = _nvml_device(str(props.uuid), gpu_pci_address(props))
     memory = _NvmlMemory()
     _nvml_check(nvml, nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory)))
     return props, memory

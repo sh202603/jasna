@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import ctypes
 import os
 import subprocess
@@ -129,6 +132,19 @@ def test_a_reading_keeps_its_figures_apart_and_uses_the_smallest(reading, usable
     assert reading.usable == usable
 
 
+@pytest.mark.parametrize(("reading", "low"), [
+    (GpuReading(total=15909 * MIB, view=12263 * MIB), False),
+    # #1011: the LTX worker beside the encode pass filled the card until the video reader's next batch failed
+    (GpuReading(total=15909 * MIB, view=23 * MIB), True),
+    # Windows NVIDIA: CUDA sees room, other programs hold the rest of the card
+    (GpuReading(total=16 * GIB, view=12 * GIB, device_free=100 * MIB), True),
+    # Windows AMD: past the budget Windows moves VRAM to system RAM
+    (GpuReading(total=16 * GIB, view=12 * GIB, budget_left=100 * MIB), True),
+], ids=["room", "card-full", "nvml-full", "amd-budget-spent"])
+def test_the_card_runs_low_when_the_whole_card_has_little_free(reading, low):
+    assert gpu_memory.gpu_runs_low(reading) is low
+
+
 @pytest.mark.parametrize(
     ("adapters", "expected"),
     [
@@ -192,20 +208,20 @@ def test_nvml_total_disagrees_with_cuda(nvml_total, cuda_total, disagrees):
 def test_windows_soc_gpu_caps_the_process_view_at_the_host_available_ram(monkeypatch):
     # Same measured GB10 row through device_free_bytes.
     monkeypatch.setattr(sys, "platform", "win32")
-    props = SimpleNamespace(uuid="abc", total_memory=93_066_629_120)
+    props = SimpleNamespace(uuid="abc", total_memory=93_066_629_120, pci_domain_id=0, pci_bus_id=1, pci_device_id=0)
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: props)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (92_648_583_168, 93_066_629_120))
-    monkeypatch.setattr(windows_gpu_memory, "_nvml_device", lambda uuid: (_fake_nvml(67_108_864_000, 475_320_320), None))
+    monkeypatch.setattr(windows_gpu_memory, "_nvml_device", lambda uuid, pci_address: (_fake_nvml(67_108_864_000, 475_320_320), None))
     monkeypatch.setattr(windows_gpu_memory.psutil, "virtual_memory", lambda: SimpleNamespace(available=14_832_648_192))
     assert gpu_memory.device_free_bytes(torch.device("cuda:0")) == 14_832_648_192
 
 
 def test_nvml_total_within_wddm_reserve_keeps_nvml_figure(monkeypatch):
     # A real dGPU: NVML's total stays within 5% of CUDA's (the WDDM reservation).
-    props = SimpleNamespace(uuid="abc", total_memory=110 * GIB)
+    props = SimpleNamespace(uuid="abc", total_memory=110 * GIB, pci_domain_id=0, pci_bus_id=1, pci_device_id=0)
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: props)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (109 * GIB, 110 * GIB))
-    monkeypatch.setattr(windows_gpu_memory, "_nvml_device", lambda uuid: (_fake_nvml(105 * GIB, 40 * GIB), None))
+    monkeypatch.setattr(windows_gpu_memory, "_nvml_device", lambda uuid, pci_address: (_fake_nvml(105 * GIB, 40 * GIB), None))
     assert windows_gpu_memory.nvml_free_bytes(torch.device("cuda:0")) == 40 * GIB
 
 

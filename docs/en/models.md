@@ -40,6 +40,10 @@ for each video.
 | GPU | Every supported GPU | NVIDIA or supported AMD GPUs (Windows AMD LTX: beta) |
 | Cost | Free | For supporters ([Supporting the project](../../README.md#supporting-the-project)) |
 
+LTX estimates what the mosaic hides, so fine details and brief movements can
+look different or disappear. To check which areas Jasna detected,
+[scan the video](segments.md#mosaic-scanning) and turn on **Show masks in preview**.
+
 Use LTX for the videos or scenes you care about most. Before you choose it, run
 **Trial mode** to see if your PC can run it and how long it takes. Pick it in the
 **Model** tab, or:
@@ -73,6 +77,8 @@ holds tensors only, see
 - **System RAM**: 16 GB minimum (LTX uses about 10 GB).
 - **Linux**: kernel 5.8 or newer (`uname -r` shows it). Older systems, such as
   some NAS systems, can't run LTX.
+- **WSL2**: experimental on NVIDIA GPUs. Extract Jasna to the Linux filesystem,
+  for example `~/jasna`. Trial mode can work even if LTX restoration fails.
 - **Disk**: the model is not bundled. Jasna asks before downloading it the
   first time you start an LTX job, and downloads only the model you picked:
 
@@ -103,8 +109,12 @@ If you see **■** instead, stopping means starting over. This includes some
 
 When you resume, Jasna checks the saved LTX results first. **Checking saved work** shows how far this check has progressed. On long videos it can take a few minutes.
 
-The last unfinished part may be restored again. If you changed the input or
-settings, or updated Jasna, it asks before starting over (in the app, see
+If you pause during **step 4 (Saving)**, Jasna keeps the results of steps 1–3.
+For a whole video, step 4 restarts from the first frame. With ranges, Jasna
+keeps finished parts and starts the unfinished part over.
+
+If you changed the input or settings, or updated Jasna, it asks before
+starting over (in the app, see
 **Outdated Progress** in [the queue](gui.md#the-queue)). Changing only codec,
 quality, color LUT or sharpening keeps the saved LTX work and redoes the rest.
 BasicVSR++ jobs without ranges do not resume.
@@ -149,14 +159,15 @@ including `.enc`. Start the LTX job again; Jasna will not ask to download.
 
 ### LTX options
 
-- **Model**: **Standard Quality** (default, recommended) or **Good Quality**, which has a bit more
-  detail and takes about 1.5 times as long. Use `--restoration-model-name ltx` for Standard or `ltx-4step` for Good.
+- Under **Model**, start with **v2 Standard** (Standard Quality, the default). The menu compares
+  each model's speed with this one. **v2 Good** (Good Quality) adds a little detail and takes
+  about 1.5 times as long. Use `--restoration-model-name ltx` for Standard or `ltx-4step` for Good.
 
-  The **v1** models are older. Standard and Good Quality look better on most videos. **Basic
-  Quality v1** (**Advanced** view) is about 1.7x faster than Standard Quality and softer. The
-  **Expert** view adds **Standard Quality v1** and **Good Quality v1** (same speed as the new
-  ones), **High Quality v1** (about 2.5x slower) and **Top Quality v1** (about 5x slower). CLI:
-  `ltx-basic`, `ltx-v1`, `ltx-4step-v1`, `ltx-8step` and `ltx-undistilled`.
+  The older **v1** models appear below the line. Most videos look better with v2.
+  **Advanced** adds **v1 Basic**, about 1.7x faster but softer. **Expert** adds **v1 Standard**
+  and **v1 Good** (same speed as their v2 versions), **v1 High** (about 2.5x slower than v2 Standard)
+  and **v1 Top** (about 5x slower). Their CLI names in order are `ltx-basic`, `ltx-v1`,
+  `ltx-4step-v1`, `ltx-8step` and `ltx-undistilled`.
 - **Fast mode** (RTX 50-series and DGX Spark) speeds up the LTX step and uses a smaller download. You may lose a little detail. Use `--ltx-fast`.
 - **Sharper large mosaics**: more detail on big mosaics (close-ups, 4K).
   Most videos have some, so a whole video can take up to about 3x longer. Needs about 9 GB of free VRAM, so 12 GB cards can use it;

@@ -83,8 +83,10 @@ def main() -> None:
             print(f"  denoised one window in {time.time() - t1:.1f} s", flush=True)
         runtime.unload_transformer()
         decoder = runtime.load_decoder()
+        # No job memory plan here: the card's size as the grant leaves the free VRAM as the only limit.
+        budget = free_vram_budget(device, torch.cuda.get_device_properties(device).total_memory)
         for p, latent in zip(a.inputs, finals):
-            video = _decode_window(decoder, latent, a.seed, PLAN_CANVAS, free_vram_budget(device), device)  # [F, 3, S, S]
+            video = _decode_window(decoder, latent, a.seed, PLAN_CANVAS, budget, device)  # [F, 3, S, S]
             out = video.permute(0, 2, 3, 1).cpu().numpy()[..., ::-1]
             write_bgr(a.out_dir / (p.stem + ".mkv"), out)
             print(f"  wrote {p.stem}.mkv {tuple(video.shape)}", flush=True)

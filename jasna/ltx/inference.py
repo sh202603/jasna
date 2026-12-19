@@ -1,8 +1,12 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """LTX model ownership and the tensor-only protected inference boundary."""
 
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 import time
@@ -78,13 +82,30 @@ def vae_pixels(pixels: torch.Tensor, device: torch.device) -> torch.Tensor:
     return pixels.to(device).float().div_(127.5).sub_(1.0).to(half_dtype(device))
 
 
+def _all_finite(tensor: torch.Tensor) -> bool:
+    # aminmax propagates NaNs without allocating a mask the size of the decoded window.
+    return all(map(math.isfinite, torch.stack(torch.aminmax(tensor)).tolist()))
+
+
 def decoded_frames(
     decoder, latent: torch.Tensor, seed: int, free_bytes: int, device: torch.device, *, limit_cache: bool
 ) -> torch.Tensor:
     """One window's latent decoded within ``free_bytes`` with noise from ``seed``, as uint8 ``[F, 3, S, S]``
     on ``device``."""
     generator = torch.Generator(device=device).manual_seed(seed)
-    video = decode_latent(decoder, latent.to(device), free_bytes, generator, limit_cache=limit_cache)
+    latent = latent.to(device)
+    video = decode_latent(decoder, latent, free_bytes, generator, limit_cache=limit_cache)
+    if not _all_finite(video):
+        if not _all_finite(latent):
+            detail = "non-finite decoder input"
+        elif any(not _all_finite(weight) for weight in decoder.state_dict().values() if weight.numel()):
+            detail = "non-finite decoder weights"
+        else:
+            detail = "input and weights are finite"
+        raise RuntimeError(
+            f"LTX decoder produced non-finite pixels ({detail}). "
+            "Start the same video again to continue from the saved work."
+        )
     return to_uint8(((video + 1.0) / 2.0)[0].float()).permute(1, 0, 2, 3).contiguous()
 
 
@@ -148,7 +169,8 @@ class WorkerDecoder:
         """Send one window to the worker's decoder; its uint8 ``[F, 3, S, S]`` frames come through the reply.
         After a decode with a budget of ``GPU_WINDOWS_MIN_FREE`` the worker keeps its allocator's cache."""
         self._worker_keeps_cache = free_bytes >= GPU_WINDOWS_MIN_FREE.bytes
-        return self._runtime.send("decode", {"seed": seed, "free_bytes": free_bytes}, [latent])
+        # a full card reads 0 free: the window still decodes, in the smallest tiles
+        return self._runtime.send("decode", {"seed": seed, "free_bytes": max(1, free_bytes)}, [latent])
 
     def release_cache(self) -> None:
         """Have the worker hand the cache a roomy decode left back to the driver, so the next
@@ -240,7 +262,7 @@ class ModelRuntime:
 
             verify_model_runtime(self.files, self.protected)
         yield
-        logger.info("[timing] LTX model load: %s %.1fs", model, time.monotonic() - started)
+        logger.debug("[timing] LTX model load: %s %.1fs", model, time.monotonic() - started)
 
     def start_ahead(self) -> None:
         """Start the worker on a thread of its own: it takes its license grant, opens the
@@ -595,12 +617,15 @@ class WorkerBackend:
         if op == "load_encoder":
             if self.encoder is None:
                 self.encoder = load_video_encoder(self.files.vae, self.device, self.files.encoder)
+                log_process_memory("worker after encoder load")
         elif op == "unload_encoder":
             self._unload_module("encoder")
         elif op == "encode":
             if self.encoder is None:
                 raise RuntimeError("LTX encoder is not loaded")
-            return {}, [self.encoder(vae_pixels(tensors[0], self.device)).to("cpu").contiguous()]
+            latent = self.encoder(vae_pixels(tensors[0], self.device)).to("cpu").contiguous()
+            log_process_memory("worker during encode")
+            return {}, [latent]
         elif op == "prepare_transformer":
             if self.transformer is None and self._prepared is None:
                 self._prepared = self._preparer.submit(TransformerSource, self.files.transformer)
@@ -614,6 +639,7 @@ class WorkerBackend:
                     "count": self.transformer.blocks.count}, []
         elif op == "unload_transformer":
             if self.transformer is not None:
+                log_process_memory("worker before transformer unload")
                 self.transformer.close()
                 self.transformer = None
                 torch.cuda.empty_cache()

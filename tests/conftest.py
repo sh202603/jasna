@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Load NVIDIA TensorRT DLLs first when the active environment provides them."""
 import gc
 import hashlib
@@ -88,6 +91,12 @@ def restored_environment():
     ``--device`` or the GUI's GPU choice hides the GPU from later tests' subprocesses."""
     with patch.dict(os.environ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def tk_file_dialogs(monkeypatch):
+    """Tests get Tk's file dialogs: the desktop's own opens a real window and waits for a person."""
+    monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -369,9 +378,11 @@ def cuda_total_memory(monkeypatch):
     """Report a GPU with the given bytes of VRAM, e.g. ``use(24 << 30)``."""
     import torch
 
+    # Initialize with real properties before tests simulate CUDA availability.
+    if torch.cuda.is_available():
+        torch.cuda.init()
+
     def use(total_bytes: int) -> None:
-        if torch.cuda.is_available():
-            torch.cuda.init()  # torch's own start-up reads the real properties, so it runs first
         monkeypatch.setattr(
             torch.cuda, "get_device_properties", lambda device=None: SimpleNamespace(total_memory=total_bytes)
         )
@@ -392,13 +403,14 @@ def linux_bundled_library_path(monkeypatch) -> str:
 
 
 @pytest.fixture
-def no_gpu_cleanup(monkeypatch):
-    """Skip the per-job torch cleanup: it initializes CUDA, which can outlast thread joins in a busy run."""
+def stub_processor_gpu(monkeypatch):
+    """Keep simulated queue jobs from initializing CUDA during the encoder probe or cleanup."""
+    monkeypatch.setattr("jasna.media.video_encoder.gpu_encoder_failure", lambda device, codec: None)
     monkeypatch.setattr("jasna.gui.processor.release_session_memory", lambda device: None)
 
 
 @pytest.fixture
-def fake_job_pipelines(monkeypatch, tmp_path, no_gpu_cleanup, user_config_dir):
+def fake_job_pipelines(monkeypatch, tmp_path, stub_processor_gpu, user_config_dir):
     """Run the real GUI ``Processor`` without models, in ``tmp_path`` (which holds the default
     detection weights and the job history). Video jobs run a ``factories.FakeJobPipeline``; set ``restore`` on the
     returned ``FakeJobPipelines`` to act inside each run. Image jobs write the input image back."""

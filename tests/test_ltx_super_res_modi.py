@@ -170,7 +170,7 @@ def test_restore_video_hands_super_res_to_the_compose_pass(ltx_model_fakes, tmp_
         work_dir=tmp_path, speed_profile=tmp_path / "speed.json", progress=_progress(12),
         resume_dir=tmp_path / "saved", cancel=threading.Event(), max_gap=MAX_GAP, min_duration=0, super_res=super_res,
         frame_numbers=TEN_PTS_PER_FRAME, runtime=_runtime(), routing=None, scene_detection=True,
-        speed_key=speed.profile_key("Test GPU", "t", LTX_TEST_VAES, "free VRAM"),
+        speed_key=speed.profile_key("Test GPU", "t", LTX_TEST_VAES, "free VRAM"), decode_grant=1 << 50,
     )
     assert super_res.prepared == [[PLAN_CANVAS]] and super_res.released == 1
     assert super_res.upscaled

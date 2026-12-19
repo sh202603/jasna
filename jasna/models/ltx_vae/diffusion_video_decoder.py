@@ -7,6 +7,7 @@ Ported from ``ltx_core/model/video_vae/diffusion_video_decoder.py`` and
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from typing import Iterator, List, Tuple
 
 import torch
@@ -144,14 +145,15 @@ class DiffusionVideoDecoder(nn.Module):
         self.norm_out = nn.RMSNorm(stage5_channels, eps=1e-6)
         self.conv_out = nn.Linear(stage5_channels, noised_pixel_channels, bias=True)
         self.timestep_scale_multiplier = timestep_scale_multiplier
-        self.budget_share = 1.0
-        """Share of each decode budget the tiles are chosen from; a decode the GPU refused lowers it."""
+        self.budget_shares = defaultdict(diffusion_tiling.DecodeShare)
+        """Tile budget history by pixel height and width, shared across window lengths."""
 
     def recommended_tiling_config(self, *, height: int, width: int, num_frames: int, free_bytes: int) -> TileSizeConfig:
         """Stage-4/5 overlaps + tile sizes that fit ``free_bytes`` of activations."""
         return diffusion_tiling.recommended_decode_tiling_config(
             tile_halos=self.tile_halos,
             pixel_scale=diffusion_tiling.stage4_to_pixel_scale_factors(tuple(self.upsamples[3].stride), self.patch_size),
+            min_latent_shape=self.stage_min_tile_sizes,
             min_tile_size_s4=self.tile_min_sizes,
             patch_size=self.patch_size,
             height=height,
@@ -260,6 +262,7 @@ class DiffusionVideoDecoder(nn.Module):
 
             context_tile = self.forward_stage_4(feat_tile, pad_trailing=pad_trailing)
             pixel_tile = self.forward_diff_step(x_t, context_tile, timestep, drop_leading_frame=is_origin)
+            del feat_tile, x_t, context_tile
             pixel_tile = diffusion_tiling.crop_pixels_to_content(
                 pixel_tile, content_pixel_shape[2], content_pixel_shape[3], content_pixel_shape[4]
             ).to(buffer.dtype)
@@ -276,6 +279,8 @@ class DiffusionVideoDecoder(nn.Module):
             if weights is not None:
                 strength = torch.ones(pixel_tile.shape, device=buffer.device, dtype=buffer.dtype)
                 weights[local_coords] += scale_by_masks_1d(strength, masks)
+                del strength
+            del pixel_tile
 
         return buffer, weights
 

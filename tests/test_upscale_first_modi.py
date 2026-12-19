@@ -424,6 +424,33 @@ def test_the_usual_order_hands_ltx_the_source_and_the_upscaling_writer(tmp_path)
     frame_writer.assert_called_once()
 
 
+def test_the_memory_plan_after_an_upscale_that_ran_first_counts_the_upscaled_frames_and_no_upscaler():
+    """The grant of a window decode (``decode_grant``) comes from this plan: LTX reads the upscaled
+    frames, and the upscaler has left the GPU."""
+    from jasna.gpu_memory import GpuReading
+    from jasna.memory_costs import compose_frames_in_flight, video_decoder_vram
+
+    GiB = 1 << 30
+    metadata = video_metadata(fps=30, num_frames=10, video_width=640, video_height=480)
+    upscaled = first.UpscaledVideo(replace(metadata, video_width=1440, video_height=1080), "upscaled frames")
+
+    def compose(pipeline, *plan_args):
+        pipeline._ltx = MagicMock(reading=GpuReading(total=16 * GiB, view=12 * GiB))
+        with patch.object(pipeline, "_video_encoder_plan_bytes", return_value=0):
+            plan = pipeline._memory_plan(*plan_args)
+        return next(p for p in plan.passes if p.name == "compose").record_inputs(), plan.grants["decode budget"].size
+
+    holders, grant = compose(_first_pipeline(batch_size=4), metadata, upscaled)
+    assert not [name for name in holders if name.startswith("upscaler")]
+    assert holders["video_decoder"] == video_decoder_vram(1440, 1080).bytes
+    assert holders["frames_in_flight"] == compose_frames_in_flight((1440, 1080), (1440, 1080), 4).bytes
+
+    usual, usual_grant = compose(_first_pipeline(batch_size=4, upscale_order="after"), metadata)
+    assert usual["upscaler_relayvsr"] == "unmeasured"
+    assert usual["video_decoder"] == video_decoder_vram(640, 480).bytes
+    assert grant < usual_grant  # bigger frames to read leave a window decode less
+
+
 def test_relayvsr_keeps_no_room_for_ltx_when_it_runs_first():
     from jasna.session_factory import relayvsr_reserve_bytes, worker_upscale_ltx_warning
 
@@ -458,7 +485,7 @@ def test_the_scan_detects_on_its_own_frames_and_the_restoration_reads_the_others
         progress=ltx_tests._progress(12), cancel=threading.Event(), max_gap=MAX_GAP, min_duration=0, super_res=None,
         vr_projector=None, routing=None, frame_numbers=ltx_tests.TEN_PTS_PER_FRAME, scene_detection=True,
         speed_key=speed.profile_key("Test GPU", "t", ltx_tests.VAES, "free VRAM"), runtime=ltx_tests._runtime(),
-        scan_frames=ltx_tests._source(marked),
+        decode_grant=1 << 50, scan_frames=ltx_tests._source(marked),
     )
 
     assert detector.batches == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]

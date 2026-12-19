@@ -1,10 +1,12 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Fast mosaic scan for the segment editor.
 
 Samples the video at a fixed stride, runs the configured detection model on
-GPU-decoded frames, and collects per-sample scores plus low-res masks into
-preallocated tensors. When GPU headroom is low, completed result chunks spill
-to a preallocated CPU tensor and the GPU chunk is reused. Scores can be
-re-thresholded after the scan without rescanning.
+GPU-decoded frames, and collects scores on the host. When GPU headroom is low,
+completed chunks of low-res masks spill to a preallocated CPU tensor and the
+GPU chunk is reused. Scores can be re-thresholded without rescanning.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from jasna.mosaic_scan import (
     scan_sample_stride,
     split_sampled_batches,
 )
+from jasna.segments import SegmentRange
 
 SCAN_SCORE_FLOOR = 0.05
 SCAN_SPILL_CHUNK_BYTES = 64 * 1024**2
@@ -151,11 +154,10 @@ class _ScanTensorCollector:
         self._buffer_count = 0
         self._spilling = False
         self._cpu_masks = None
-        self._cpu_scores = None
+        self._scores: list[float] = []
         self._gpu_masks = None
-        self._gpu_scores = None
 
-        sample_bytes = self.mask_h * self.mask_w + 4
+        sample_bytes = self.mask_h * self.mask_w
         required_bytes = self.capacity * sample_bytes
         reading = read_gpu_memory(self.device)
         spills = reading.usable - required_bytes <= SCAN_VRAM_RESERVE.bytes
@@ -164,39 +166,15 @@ class _ScanTensorCollector:
         if spills:
             self._enable_spill()
         else:
-            self._gpu_masks, self._gpu_scores = self._allocate_gpu(self.capacity)
+            self._gpu_masks = self._allocate_masks(self.capacity, self.device)
 
-    def _allocate_gpu(self, capacity: int):
+    def _allocate_masks(self, capacity: int, device):
         import torch
 
-        masks = torch.empty(
-            (capacity, self.mask_h, self.mask_w),
-            dtype=torch.uint8,
-            device=self.device,
-        )
-        scores = torch.empty(
-            (capacity,),
-            dtype=torch.float32,
-            device=self.device,
-        )
-        return masks, scores
-
-    def _allocate_cpu(self) -> None:
-        import torch
-
-        self._cpu_masks = torch.empty(
-            (self.capacity, self.mask_h, self.mask_w),
-            dtype=torch.uint8,
-            device="cpu",
-        )
-        self._cpu_scores = torch.empty(
-            (self.capacity,),
-            dtype=torch.float32,
-            device="cpu",
-        )
+        return torch.empty((capacity, self.mask_h, self.mask_w), dtype=torch.uint8, device=device)
 
     def _spill_capacity(self) -> int:
-        sample_bytes = self.mask_h * self.mask_w + 4
+        sample_bytes = self.mask_h * self.mask_w
         return min(
             self.capacity,
             max(self.batch_size, SCAN_SPILL_CHUNK_BYTES // sample_bytes),
@@ -207,17 +185,28 @@ class _ScanTensorCollector:
 
         if self._spilling:
             return
-        self._allocate_cpu()
+        self._cpu_masks = self._allocate_masks(self.capacity, "cpu")
         if self._gpu_masks is not None:
             if self.count:
                 self._cpu_masks[: self.count].copy_(self._gpu_masks[: self.count])
-                self._cpu_scores[: self.count].copy_(self._gpu_scores[: self.count])
-            del self._gpu_masks, self._gpu_scores
+            del self._gpu_masks
             torch.cuda.empty_cache()
-        self._gpu_masks, self._gpu_scores = self._allocate_gpu(self._spill_capacity())
+        self._gpu_masks = self._allocate_masks(self._spill_capacity(), self.device)
         self._buffer_count = 0
         self._spilling = True
         self._on_spill()
+
+    def _grow(self, needed: int) -> None:
+        """The capacity is estimated from the frame rate; a variable-frame-rate video can hold more samples."""
+        import torch
+
+        self._flush()
+        self.capacity = max(needed, 2 * self.capacity)
+        added = self.capacity - self.count
+        if self._spilling:
+            self._cpu_masks = torch.cat((self._cpu_masks[: self.count], self._allocate_masks(added, "cpu")))
+        else:
+            self._gpu_masks = torch.cat((self._gpu_masks[: self.count], self._allocate_masks(added, self.device)))
 
     def _flush(self) -> None:
         if not self._spilling or not self._buffer_count:
@@ -226,25 +215,23 @@ class _ScanTensorCollector:
         self._cpu_masks[start : self.count].copy_(
             self._gpu_masks[: self._buffer_count]
         )
-        self._cpu_scores[start : self.count].copy_(
-            self._gpu_scores[: self._buffer_count]
-        )
         self._buffer_count = 0
 
-    def add(self, scores, masks, *, count: int) -> None:
+    def add(self, scores: list[float], masks) -> None:
         import torch
 
         from jasna.gpu_memory import log_memory_decision, read_gpu_memory
 
-        count = int(count)
+        count = len(scores)
         if self.count + count > self.capacity:
-            raise RuntimeError("Video contains more frames than reported by its metadata")
+            self._grow(self.count + count)
         if not self._spilling:
             reading = read_gpu_memory(self.device)
             if reading.usable <= SCAN_VRAM_RESERVE.bytes:
                 log_memory_decision("scan masks", "host", **reading.figures(), reserve=SCAN_VRAM_RESERVE.bytes)
                 self._enable_spill()
 
+        self._scores.extend(scores)
         source_offset = 0
         while source_offset < count:
             if self._spilling:
@@ -256,7 +243,6 @@ class _ScanTensorCollector:
                 target_start = self.count
             target_end = target_start + take
             source_end = source_offset + take
-            self._gpu_scores[target_start:target_end] = scores[source_offset:source_end]
             self._gpu_masks[target_start:target_end] = masks[source_offset:source_end].to(
                 torch.uint8
             )
@@ -272,23 +258,21 @@ class _ScanTensorCollector:
 
         if self._spilling:
             self._flush()
-            scores = tuple(self._cpu_scores[: self.count].tolist())
             masks = self._cpu_masks[: self.count]
         else:
-            scores = tuple(self._gpu_scores[: self.count].cpu().tolist())
             masks = self._gpu_masks[: self.count].cpu()
-        del self._gpu_masks, self._gpu_scores
+        del self._gpu_masks
         torch.cuda.empty_cache()
-        return scores, masks
+        return self._scores, masks
 
 
 class MosaicScanWorker(CommandWorker):
-    """One-shot background scan of a whole video with the detection model.
+    """One-shot background scan of a range or a whole video with the detection model.
 
     Decodes with ``VideoReader(frame_stride=N)``, runs the configured
     detector on every sampled frame at the ``SCAN_SCORE_FLOOR`` threshold, and
-    collects per-sample scores plus merged low-res masks into preallocated
-    tensors. A 750 MiB VRAM reserve switches collection to a reusable GPU
+    collects scores on the host and merged low-res masks in a preallocated
+    tensor. A 750 MiB VRAM reserve switches collection to a reusable GPU
     chunk backed by CPU storage. Stopping keeps everything scanned so far.
     """
 
@@ -299,6 +283,7 @@ class MosaicScanWorker(CommandWorker):
         settings: AppSettings,
         *,
         stride_seconds: float,
+        scan_range: SegmentRange | None = None,
         on_stopped: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(f"mosaic-scan-{Path(path).name}")
@@ -306,6 +291,7 @@ class MosaicScanWorker(CommandWorker):
         self.metadata = metadata
         self.settings = settings
         self.stride_seconds = float(stride_seconds)
+        self.scan_range = scan_range
         self._on_stopped = on_stopped
         self.events: queue.Queue[ScanEvent] = queue.Queue()
         self._stop_scan = threading.Event()
@@ -382,16 +368,16 @@ class MosaicScanWorker(CommandWorker):
 
         metadata = self.metadata
         device = torch.device(GUI_DEVICE)
-        duration = float(metadata.duration)
+        duration = self.scan_range.duration if self.scan_range else float(metadata.duration)
         frame_stride = scan_sample_stride(metadata.video_fps, seconds=self.stride_seconds)
         sample_stride_seconds = frame_stride / float(metadata.video_fps)
         batch_size = default_detection_batch_size(device)
         frame_count = int(metadata.num_frames)
-        if frame_count > 0:
+        if self.scan_range is None and frame_count > 0:
             capacity = math.ceil(frame_count / frame_stride) + batch_size
         else:
             estimated_rate = max(float(metadata.average_fps), float(metadata.video_fps))
-            capacity = math.ceil(duration * estimated_rate / frame_stride) + batch_size
+            capacity = math.ceil(round(duration * estimated_rate) / frame_stride) + batch_size
 
         decoders = scan_decoder_count(
             int(metadata.video_width),
@@ -418,13 +404,10 @@ class MosaicScanWorker(CommandWorker):
             decode_backend=self.settings.decode_backend,
             deinterlace=self.settings.deinterlace,
             stop=self._stop_scan,
+            scan_range=self.scan_range,
         )
         with closing(batches):
             for index, batch, sample_times in batches:
-                if len(seg_times[index]) + len(sample_times) > segment_capacity:
-                    raise RuntimeError(
-                        "Video contains more frames than reported by its metadata"
-                    )
                 batch_scores, batch_masks = scan_batch(detector, batch, batch_size)
                 if collectors[index] is None:
                     collectors[index] = _ScanTensorCollector(
@@ -434,9 +417,7 @@ class MosaicScanWorker(CommandWorker):
                         device=device,
                         on_spill=lambda: self.events.put(ScanStorageSpilled()),
                     )
-                collectors[index].add(
-                    batch_scores, batch_masks, count=len(sample_times)
-                )
+                collectors[index].add(batch_scores, batch_masks)
                 seg_times[index].extend(sample_times)
                 total_samples += len(sample_times)
                 fraction = min(1.0, total_samples / expected_samples)
@@ -445,7 +426,7 @@ class MosaicScanWorker(CommandWorker):
                     elapsed = max(1e-6, time.monotonic() - started)
                     fps = total_samples * frame_stride / elapsed
                     sample_rate = total_samples / elapsed
-                    eta = (expected_samples - total_samples) / sample_rate
+                    eta = max(0, expected_samples - total_samples) / sample_rate
                     self.events.put(ScanProgress(fraction, fps, eta))
         stopped = self._stop_scan.is_set()
 
@@ -509,7 +490,7 @@ class MosaicScanWorker(CommandWorker):
             times, scores, masks = scanned
             return ScanMaskReady(
                 seconds=times[0],
-                score=float(scores[0].cpu()),
+                score=scores[0],
                 mask=masks[0].to(torch.uint8).cpu(),
                 generation=command.generation,
             )

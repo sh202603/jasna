@@ -87,19 +87,34 @@ $env:TEMP = 'Z:\Temp'
 ### 復元せずにモザイクを探す
 
 `--scan-output` はモザイクを探して、その位置を JSON ファイルに書くだけです。
-復元はしません。検出モデルと `--detection-score-threshold` で 1 秒に 1 フレームを
-調べます。
+復元はしません。検出モデルと `--detection-score-threshold` を使い、既定では 1 秒に
+1 フレームを調べます。短い場面も拾うには、`--scan-interval 0.25` で 0.25 秒ごとに、
+`0` で全フレームを調べられます。
 
 ```bash
-jasna --input video.mp4 --scan-output video.scan.json
+jasna --input video.mp4 --scan-output video.scan.json --scan-interval 0.25
 ```
+
+`--scan-interval` は `--scan-output` と一緒に使います。動画ごとに指定した秒数を
+最も近い整数のフレーム数（最小 1 フレーム）に丸め、実際の間隔を秒単位で
+JSON の `interval` に記録します。
 
 ファイルの中身：`jasna`（バージョン）、`input`、`duration`、`fps`、`width`、`height`、
 `detection_model`、`detection_score_threshold`、`interval`（調べる間隔、秒）、
 `samples`（調べた各フレームの時刻 `t`、最高の `score`、最大のモザイクの `size`
 （動画の高さに対する割合、VR は片目の高さ））、`ranges`（`--segments` と同じ秒単位の `start` と `end`、
-および `max_size`）。しきい値より低いサンプルも残るので、スキャンし直さずに別の
-しきい値を試せます。
+および `max_size`）。すべてのサンプルに `score` が残るので、スキャンし直さずに
+より高いしきい値を試せます。`size` と `boxes` はスキャン時の `detection_score_threshold`
+を超えたモザイクだけを数えるため、低いしきい値を試すときはスキャンし直してください。
+
+モザイクを検出したサンプルには `boxes` も含まれます。各矩形は長辺の長い順に並び、
+`[左端, 上端, 幅, 高さ]` をフレーム全体に対する割合で表します。VR では両目を含む
+フレームが基準です。160×90 のスキャンマスクを使うため、位置はおおよその値で、
+接している領域は 1 つの矩形にまとまることがあります。
+
+```json
+{"t": 13.013, "score": 0.93, "size": 0.2, "boxes": [[0.4, 0.5, 0.1, 0.2]]}
+```
 
 `--input` がフォルダーのときは `--scan-output` もフォルダーで、動画ごとに
 `<動画名>.scan.json` を書きます。画像は飛ばします。`--output` や、`--codec`、

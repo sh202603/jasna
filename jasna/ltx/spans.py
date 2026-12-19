@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """What an LTX run restores: segments (pts ranges with their seeds), the decoded spans holding them and
 their frames, batched per segment."""
 
@@ -10,6 +13,7 @@ from fractions import Fraction
 
 import torch
 
+from jasna.gpu_memory import gpu_refused_allocation
 from jasna.ltx.inference import Cancelled
 from jasna.media.frames import FrameBatches, FrameSource, FrameWriter
 
@@ -64,13 +68,29 @@ def check_cancel(cancel: threading.Event) -> None:
         raise Cancelled()
 
 
+def segment_slices(
+    batches: FrameBatches, segments: Sequence[LtxSegment]
+) -> Iterator[tuple[int | None, torch.Tensor, list[int]]]:
+    """Split reader batches at segment boundaries without copying frames. Encode and compose
+    work frame by frame, so they can keep a smaller batch when the reader runs low on VRAM."""
+    for frames, pts in batches:
+        owners = [next((i for i, s in enumerate(segments) if s.contains(int(p))), None) for p in pts]
+        start = 0
+        while start < len(pts):
+            stop = start + 1
+            while stop < len(pts) and owners[stop] == owners[start]:
+                stop += 1
+            yield owners[start], frames[start:stop], pts[start:stop]
+            start = stop
+
+
 def segment_batches(
     batches: FrameBatches, segments: Sequence[LtxSegment], batch_size: int
 ) -> Iterator[tuple[int | None, torch.Tensor, list[int]]]:
     """``(segment index, frames, pts)`` in decode order. A segment's frames come in batches
     of ``batch_size`` counted from its first frame (the last may be short), so detection
-    sees the same batches wherever decoding started; frames outside every segment come as
-    decoded with index None."""
+    sees the same batches wherever decoding started, unless the GPU refuses joining smaller
+    reader batches; frames outside every segment come as decoded with index None."""
     owner: int | None = None
     pending: list[tuple[torch.Tensor, list[int]]] = []
 
@@ -81,7 +101,16 @@ def segment_batches(
         if len(pending) == 1:
             frames, pts = pending[0]
         else:
-            frames = torch.cat([chunk for chunk, _ in pending])
+            try:
+                frames = torch.cat([chunk for chunk, _ in pending])
+            except RuntimeError as error:
+                if not gpu_refused_allocation(error):
+                    raise
+                # The reader shrank its batch for lack of memory: detect on its chunks as they are.
+                for frames, pts in pending:
+                    yield owner, frames, pts
+                pending.clear()
+                return
             pts = [p for _, chunk_pts in pending for p in chunk_pts]
         pending.clear()
         whole = len(pts) if flush else len(pts) - len(pts) % batch_size
@@ -90,20 +119,13 @@ def segment_batches(
         if whole < len(pts):
             pending.append((frames[whole:], pts[whole:]))
 
-    for frames, pts in batches:
-        owners = [next((i for i, s in enumerate(segments) if s.contains(int(p))), None) for p in pts]
-        start = 0
-        while start < len(pts):
-            stop = start + 1
-            while stop < len(pts) and owners[stop] == owners[start]:
-                stop += 1
-            if owners[start] != owner:
-                yield from full_batches(flush=True)
-                owner = owners[start]
-            if owner is None:
-                yield None, frames[start:stop], list(pts[start:stop])
-            else:
-                pending.append((frames[start:stop], list(pts[start:stop])))
-                yield from full_batches(flush=False)
-            start = stop
+    for segment, frames, pts in segment_slices(batches, segments):
+        if segment != owner:
+            yield from full_batches(flush=True)
+            owner = segment
+        if owner is None:
+            yield None, frames, pts
+        else:
+            pending.append((frames, pts))
+            yield from full_batches(flush=False)
     yield from full_batches(flush=True)

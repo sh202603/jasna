@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Main Jasna GUI application window."""
 
 import customtkinter as ctk
@@ -22,7 +25,7 @@ from jasna.gui import activation_worker, update_worker
 from jasna.gui.update_dialog import UpdateDialog
 from jasna.gui.theme import Colors, Sizing, apply_ui_fonts
 from jasna.gui.components import (
-    XianyuQrDialog,
+    show_unofficial_notice,
     Toast,
     ShutdownCountdownDialog,
     CloseWhileProcessingDialog,
@@ -50,7 +53,7 @@ from jasna.gui.start_flow import (
     read_ltx_license,
     start_blocker,
 )
-from jasna.gui.validation import any_job_uses_ltx, job_is_resumable
+from jasna.gui.validation import any_job_uses_ltx, job_is_resumable, output_errors, valid_output_pattern
 from jasna.locales import get_locale, t
 from jasna.media.media_files import IMAGE_EXTENSIONS, file_dialog_patterns
 from jasna.gui.font_backend import (
@@ -531,7 +534,8 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _offer_presets(self):
         factory, user = self._preset_manager.get_all_preset_names()
-        self._queue_panel.set_preset_names(factory + user)
+        patterns = {name: self._preset_manager.get_preset(name).output_pattern for name in factory + user}
+        self._queue_panel.set_presets(patterns, self._settings_panel.get_settings().output_pattern)
 
     def _save_queue(self):
         if self._queue_restored:
@@ -554,9 +558,20 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._processor is not None and self._processor.is_running()
         ):
             return
-        from tkinter import filedialog
+        from tkinter import messagebox
 
-        files = filedialog.askopenfilenames(
+        from jasna.gui.file_dialogs import ask_open_files
+
+        settings = self._settings_panel.get_settings()
+        if not valid_output_pattern(settings.output_pattern):
+            messagebox.showerror(t("preset_output_pattern"), t("error_preset_output_pattern"), parent=self)
+            return
+        if not valid_output_pattern(self._queue_panel.get_output_pattern()):
+            messagebox.showerror(t("output_pattern"), t("error_queue_output_pattern"), parent=self)
+            return
+
+        files = ask_open_files(
+            parent=self,
             title=t("interactive_select_images"),
             filetypes=[
                 (t("file_type_image"), file_dialog_patterns(IMAGE_EXTENSIONS)),
@@ -573,7 +588,7 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
             InteractiveImageRestoreDialog(
                 self,
                 [Path(f) for f in files],
-                self._settings_panel.get_settings(),
+                settings,
                 self._queue_panel.get_output_folder(),
                 self._queue_panel.get_output_pattern(),
                 on_log=lambda level, message: self._log_panel.add_log(level, message),
@@ -707,6 +722,10 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
         settings = self._settings_panel.get_settings()
         presets = self._presets_for_this_gpu()
         runs = jobs_by_preset(settings, jobs, presets.get)
+        errors = output_errors(runs, output_folder, output_pattern)
+        if errors:
+            self._resolve_start_block(StartBlocked(StartBlock.INVALID, tuple(errors)), settings)
+            return
 
         for preset, run_settings, run_jobs in runs:
             blocked = self._run_blocker(preset, run_settings, run_jobs)
@@ -753,7 +772,7 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
         
         self._log_panel.info("Processing started by user")
         self._log_panel.info(f"Output folder: {output_folder}")
-        self._log_panel.info(f"Output pattern: {output_pattern}")
+        self._log_panel.info(f"Default output pattern: {output_pattern}")
         self._log_panel.info(f"Files queued: {len(jobs)}")
 
         self._processing_start_time = time.time()
@@ -861,7 +880,7 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
         if update.license_problem:
             self._show_from_tray()
         if update.license_problem == "unofficial_key":
-            XianyuQrDialog(self, unofficial_notice=True)
+            show_unofficial_notice(self)
         elif update.license_problem:
             from tkinter import messagebox
 
@@ -873,8 +892,10 @@ class JasnaApp(ctk.CTk, TkinterDnD.DnDWrapper):
         if update.status == JobStatus.PROCESSING:
             if update.resumable is not None:
                 self._control_bar.set_resumable(update.resumable)
+            job = next((job for job in jobs if job.id == job_id), None)
             self._control_bar.update_progress(
-                filename=next((job.filename for job in jobs if job.id == job_id), ""),
+                filename=job.filename if job else "",
+                has_ranges=bool(job and job.snapshot_segments()),
                 percent=update.progress,
                 fps=update.fps,
                 eta_seconds=update.eta_seconds,

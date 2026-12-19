@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """One job's memory plan: who holds GPU memory and RAM in each pass of the job and how much each is
 expected to take, from the memory cost table and the one GPU reading the job starts from.
 
@@ -11,7 +14,9 @@ that took more logs a check::
 
     memory check <decision>: granted=<size> taken=<size> pass=<pass> -> over
 
-No decision reads the plan."""
+One decision follows the plan: a whole video's window decode takes no more than the compose pass's ``decode``
+grant (``vram_budget.FreeVramBudget``), so the holders that start only once compose writes are left their share
+before they run."""
 
 from __future__ import annotations
 

@@ -1,8 +1,11 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import logging
 
 import pytest
 
-from factories import logged_memory_records, parsed_memory_record
+from factories import logged_memory_levels, logged_memory_records, parsed_memory_record
 from jasna import gpu_memory
 from jasna.gpu_memory import MIB, GpuReading, MemoryRecord, format_record, record_changed
 
@@ -51,10 +54,6 @@ def test_a_repeated_record_counts_as_changed_only_when_it_says_something_new(log
     assert record_changed(logged, record) is changed
 
 
-def _levels(caplog, name):
-    return [entry.levelno for entry in caplog.records if name in entry.getMessage()]
-
-
 def test_a_decision_taken_again_unchanged_logs_at_debug_until_its_figures_add_up_to_a_step(caplog):
     gpu_memory.start_memory_log()
     with caplog.at_level(logging.DEBUG, logger=gpu_memory.logger.name):
@@ -63,8 +62,35 @@ def test_a_decision_taken_again_unchanged_logs_at_debug_until_its_figures_add_up
         gpu_memory.start_memory_log()
         gpu_memory.log_memory_decision("window groups", "1 group", free=8 * GIB + 700 * MIB)
 
-    assert _levels(caplog, "window groups") == [logging.INFO, logging.DEBUG, logging.INFO, logging.DEBUG, logging.INFO]
+    assert logged_memory_levels(caplog, "window groups") == [
+        logging.INFO, logging.DEBUG, logging.INFO, logging.DEBUG, logging.INFO
+    ]
     assert [record.inputs for record in logged_memory_records(caplog, "window groups")][2] == (("free", 8 * GIB + 600 * MIB),)
+
+
+def test_a_per_track_decision_reaches_the_info_log_once_per_job_and_only_when_memory_limits_it(caplog):
+    gpu_memory.start_memory_log()
+    with caplog.at_level(logging.DEBUG, logger=gpu_memory.logger.name):
+        for outcome, limited in (("3", False), ("2+1", True), ("1+2", True), ("3", False), ("1+1+1", True)):
+            gpu_memory.log_per_track_memory_decision("window groups", outcome, limited=limited, free=2 * GIB, windows="3")
+        gpu_memory.start_memory_log()
+        gpu_memory.log_per_track_memory_decision("window groups", "2+1", limited=True, free=2 * GIB, windows="3")
+
+    assert logged_memory_levels(caplog, "window groups") == [
+        logging.DEBUG, logging.INFO, logging.DEBUG, logging.DEBUG, logging.DEBUG, logging.INFO
+    ]
+
+
+def test_a_per_track_decision_is_still_checked_against_the_job_s_plan(caplog):
+    gpu_memory.start_memory_log()
+
+    def over_its_grant(record):
+        return MemoryRecord("check", record.name, (("taken", record.outcome),), "over")
+
+    with caplog.at_level(logging.DEBUG, logger=gpu_memory.logger.name), gpu_memory.memory_plan_followed(over_its_grant):
+        gpu_memory.log_per_track_memory_decision("decode budget", 4 * GIB, limited=False, canvas="512px")
+
+    assert logged_memory_levels(caplog, "decode budget") == [logging.DEBUG, logging.INFO]
 
 
 

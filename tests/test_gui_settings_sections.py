@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 import re
@@ -104,6 +107,7 @@ _NON_DEFAULT_SETTINGS = AppSettings(
     post_export_action="command",
     post_export_command="echo done",
     post_export_video_command="remux {output}",
+    output_pattern="{original}_night.mkv",
     file_conflict="skip",
     saved_progress_conflict="start_over",
     working_directory="/scratch",
@@ -851,6 +855,29 @@ def test_each_view_offers_its_ltx_models_and_keeps_the_chosen_one(panel_factory,
     assert (settings.ltx_model, settings.ltx_previous_models) == chosen
 
 
+def test_ltx_menu_separates_releases_and_keeps_the_speed_with_the_right_choice(panel_factory) -> None:
+    panel = panel_factory()
+    panel.set_view("expert")
+    menu = _widget(panel, "ltx_model")
+    popup = menu._dropdown_menu
+
+    assert popup.type(2) == "separator"
+    speed = popup.entrycget(1, "accelerator").strip()
+    assert speed and speed == popup.entrycget(5, "accelerator").strip()
+    selected = popup.entrycget(0, "background")
+    popup.invoke(5)
+    assert menu.get() == ltx_model_option(*_GOOD_V1)
+    assert popup.entrycget(5, "background") == selected != popup.entrycget(0, "background")
+
+    panel.set_view("simple")
+    assert popup.type(2) == "separator"
+    assert popup.entrycget(3, "label").strip() in menu.get()
+    assert speed in menu.get()
+    popup.invoke(1)
+    assert menu.get() == ltx_model_option(*_GOOD)
+    assert popup.index("end") == 1
+
+
 def test_the_expert_view_offers_every_ltx_model_release_once() -> None:
     from jasna.gui.ltx_models import ltx_entry, ltx_entry_choice
     from jasna.gui.settings_sections.restoration_model import offered_ltx_entries
@@ -957,7 +984,7 @@ _USER_CHANGES = {
             "tvai_ffmpeg_path", "tvai_model", "tvai_scale", "tvai_workers",
             "rtx_scale", "rtx_quality", "rtx_denoise", "rtx_deblur",
             "detection_score_threshold", "sharpen_strength", "lut_path", "encoder_custom_args",
-            "working_directory", "image_restore_strength", "image_restore_seed",
+            "working_directory", "output_pattern", "image_restore_strength", "image_restore_seed",
         )
     },
 }

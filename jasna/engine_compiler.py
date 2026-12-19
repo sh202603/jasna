@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Compile TensorRT engines in a subprocess to guarantee full VRAM release; UNet 4x compiles in this process."""
 from __future__ import annotations
 
@@ -295,6 +298,9 @@ def _run_compiler_subprocess(
 def compile_missing_engines(req: EngineCompilationRequest) -> None:
     import logging as _logging
     import warnings
+
+    # A native compiler crash skips the final flush of the pipe to the parent.
+    sys.stdout.reconfigure(line_buffering=True)
     warnings.filterwarnings("ignore")
     _logging.disable(_logging.WARNING)
 

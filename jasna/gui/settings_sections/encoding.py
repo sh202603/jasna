@@ -1,11 +1,14 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Encoding settings section."""
 
 import customtkinter as ctk
-from tkinter import filedialog
 from typing import get_args
 
 from jasna.accelerator import AcceleratorVendor, vendor_for_device
 from jasna.gui.components import Tooltip
+from jasna.gui.file_dialogs import ask_folder, ask_open_file
 from jasna.gui.icons import CompactSwitch
 from jasna.locales import t
 from jasna.gui.settings_sections.widgets import (
@@ -38,7 +41,8 @@ CODEC_CANONICAL_TO_LABEL = {
     "ffv1": "FFV1 (lossless)",
     "prores": "ProRes 422 HQ",
 }
-_PATH_ENTRIES = ("lut_path", "encoder_custom_args", "working_directory", "frame_generation_model_path")  # +modi: the last
+# +modi: frame_generation_model_path
+_TEXT_ENTRIES = ("lut_path", "encoder_custom_args", "working_directory", "output_pattern", "frame_generation_model_path")
 
 
 def _cq_vendor(video_encoder: str) -> AcceleratorVendor:
@@ -47,7 +51,7 @@ def _cq_vendor(video_encoder: str) -> AcceleratorVendor:
 
 
 class EncodingSection:
-    def __init__(self, parent, on_modified):
+    def __init__(self, parent, on_modified, on_pattern_edited):
         self._widgets = {}
         self._on_modified = on_modified
 
@@ -233,14 +237,22 @@ class EncodingSection:
         folder_button(
             working_dir_input_row, self._browse_working_directory, background=Colors.BG_CARD, height=28
         ).pack(side="right")
-        for key in _PATH_ENTRIES:
-            bind_edits(self._widgets[key], self._on_modified)
+        pattern_row = ctk.CTkFrame(inner, fg_color="transparent")
+        add_setting_label(pattern_row, "preset_output_pattern")
+        self._widgets["output_pattern"] = ctk.CTkEntry(
+            inner, fg_color=Colors.BG_CARD, border_color=Colors.BORDER,
+            text_color=Colors.TEXT_PRIMARY, placeholder_text=t("preset_output_pattern_placeholder"),
+        )
+        for key in _TEXT_ENTRIES:
+            bind_edits(self._widgets[key], on_pattern_edited if key == "output_pattern" else self._on_modified)
 
         row_gap = dict(fill="x", pady=(0, Sizing.PADDING_SMALL))
         label_gap = dict(fill="x", pady=(Sizing.PADDING_SMALL, 0))
         input_gap = dict(fill="x", pady=(4, 0))
         # File conflict, codec and quality above are always shown.
         self._rows = [
+            Row(pattern_row, label_gap, "simple"),
+            Row(self._widgets["output_pattern"], input_gap, "simple"),
             Row(video_encoder_row, row_gap, "advanced"),
             Row(progress_conflict_row, row_gap, "advanced"),
             Row(sharpen_row, row_gap, "advanced"),
@@ -269,7 +281,7 @@ class EncodingSection:
         set_widgets_enabled(
             (self._widgets[key] for key in (
                 "file_conflict", "saved_progress_conflict", "codec", "video_encoder", "encoder_cq", "sharpen_strength",
-                "retarget_high_fps", "fmp4", "split_encode", *_PATH_ENTRIES,
+                "retarget_high_fps", "fmp4", "split_encode", *_TEXT_ENTRIES,
                 "frame_generation", "frame_generation_backend", "frame_generation_rtx_mode",
             )),
             enabled,
@@ -286,7 +298,8 @@ class EncodingSection:
             menu.set_value("rife")
 
     def _browse_frame_generation_model(self):
-        filepath = filedialog.askopenfilename(
+        filepath = ask_open_file(
+            parent=self._widgets["frame_generation_model_path"],
             title=t("dialog_select_frame_generation_model"),
             filetypes=[("PyTorch checkpoint", "*.pth *.pt"), ("All files", "*.*")],
         )
@@ -303,7 +316,9 @@ class EncodingSection:
         self._on_modified()
 
     def _browse_working_directory(self):
-        directory = filedialog.askdirectory(title=t("dialog_select_working_directory"))
+        directory = ask_folder(
+            parent=self._widgets["working_directory"], title=t("dialog_select_working_directory")
+        )
         if directory:
             self._set_path("working_directory", directory)
 
@@ -362,7 +377,8 @@ class EncodingSection:
         self._on_modified()
 
     def _browse_lut_path(self):
-        filepath = filedialog.askopenfilename(
+        filepath = ask_open_file(
+            parent=self._widgets["lut_path"],
             title=t("dialog_select_lut"),
             filetypes=[("Cube LUT", "*.cube"), ("All files", "*.*")],
         )
@@ -385,7 +401,7 @@ class EncodingSection:
                 raise ValueError(f"GUI CQ must be an integer (got {cq!r})")
             self._cq_values[self._active_codec] = cq
         self._show_cq(cq)
-        for key in _PATH_ENTRIES:
+        for key in _TEXT_ENTRIES:
             set_entry_text(self._widgets[key], getattr(preset, key) or "")
         self._widgets["sharpen_strength"].set(preset.sharpen_strength)
         self._widgets["sharpen_strength_val"].configure(
@@ -402,6 +418,7 @@ class EncodingSection:
 
     def collect(self) -> dict:
         return {
+            "output_pattern": self._widgets["output_pattern"].get().strip(),
             "file_conflict": self._widgets["file_conflict"].get_value(),
             "saved_progress_conflict": self._widgets["saved_progress_conflict"].get_value(),
             "codec": self._widgets["codec"].get_value(),

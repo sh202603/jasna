@@ -1,5 +1,9 @@
+# SPDX-FileCopyrightText: Kruk2 and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import struct
@@ -15,7 +19,7 @@ import pytest
 
 from jasna.accelerator import AcceleratorVendor
 from jasna.media.audio_utils import source_audio_codec
-from jasna.media.container_utils import output_creation_time
+from jasna.media.container_utils import keyframe_pts_before, keyframe_seek_pts, output_creation_time
 from jasna.media.frames import frames_in_span
 from jasna.media.probe import get_video_meta_data
 from jasna.media.splice import (
@@ -35,6 +39,8 @@ from jasna.segments import SegmentRange
 from jasna.smart_render import span_decoding
 
 from factories import (
+    block_file_opens,
+    block_file_replaces,
     creation_times,
     decoded_audio,
     write_dated_source,
@@ -1002,6 +1008,91 @@ def test_restored_fragment_with_long_multibyte_title_splices_and_keeps_title(tmp
 def _packet_count(path: Path) -> int:
     with av.open(str(path)) as container:
         return sum(1 for packet in container.demux(container.streams.video[0]) if packet.size)
+
+
+@pytest.mark.parametrize(
+    ("name", "options"),
+    [
+        ("open-gop.mp4", ["-x264-params", "scenecut=0:open-gop=1"]),
+        ("late-start.ts", ["-x264-params", "scenecut=0", "-output_ts_offset", "1.4"]),
+    ],
+)
+def test_keyframe_seek_decodes_every_target_frame(tmp_path: Path, name: str, options: list[str]) -> None:
+    """A target a few frames before a keyframe whose B-frames delay its pts must not land on that keyframe."""
+    source = tmp_path / name
+    _ffmpeg(
+        "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=12:duration=3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "3", "-g", "12", "-keyint_min", "12",
+        *options,
+        str(source),
+    )
+    with av.open(str(source)) as container:
+        stream = container.streams.video[0]
+        targets = sorted(frame.pts for frame in container.decode(stream))
+        missed = []
+        for target in targets:
+            container.seek(keyframe_seek_pts(container, stream, target), stream=stream, backward=True)
+            if not any(frame.pts == target for frame in itertools.takewhile(
+                lambda frame: frame.pts is None or frame.pts <= target, container.decode(stream)
+            )):
+                missed.append(target)
+
+    assert missed == []
+
+
+@pytest.mark.parametrize(
+    ("name", "options"),
+    [
+        ("open-gop.mp4", ["-g", "12", "-x264-params", "scenecut=0:open-gop=1"]),
+        ("late-start.ts", ["-g", "12", "-x264-params", "scenecut=0", "-output_ts_offset", "1.4"]),
+        ("one-keyframe.mp4", ["-g", "1000", "-x264-params", "scenecut=0"]),
+    ],
+)
+def test_keyframe_pts_before_names_the_last_keyframe_shown_by_the_target(tmp_path: Path, name, options) -> None:
+    source = tmp_path / name
+    _ffmpeg(
+        "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=12:duration=3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "3", *options, str(source),
+    )
+    with av.open(str(source)) as container:
+        packets = [packet for packet in container.demux(container.streams.video[0]) if packet.size]
+    keyframes = sorted(packet.pts for packet in packets if packet.is_keyframe)
+    targets = sorted(packet.pts for packet in packets)
+
+    found = [keyframe_pts_before(str(source), target) for target in targets]
+
+    assert found == [max(k for k in keyframes if k <= target) for target in targets]
+
+
+def test_keyframe_pts_before_a_file_it_cannot_seek_is_the_target_with_a_warning(tmp_path: Path, caplog) -> None:
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    assert keyframe_pts_before(str(broken), 120) == 120
+    assert [record.levelname for record in caplog.records if record.name == "jasna.media.container_utils"] == ["WARNING"]
+
+
+def test_final_mux_waits_for_a_busy_output_on_windows(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "source.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "color=size=32x32:rate=12", "-frames:v", "2", "-c:v", "libx264", str(source))
+    assembled = tmp_path / "assembled.ts"
+    normalize_fragment(source, assembled, codec="h264")
+    output = tmp_path / "output.mp4"
+
+    block_file_replaces(monkeypatch, output, 3, "win32")
+    mux_final_output(assembled, source, output, codec="h264", comment=COMMENT)
+
+    assert _packet_count(output) == 2
+
+
+def test_normalization_waits_for_a_busy_ts_on_windows(monkeypatch, tmp_path: Path) -> None:
+    raw, expected, busy = tmp_path / "raw.nut", tmp_path / "expected.ts", tmp_path / "busy.ts"
+    _ffmpeg("-f", "lavfi", "-i", "color=size=32x32:rate=12", "-frames:v", "2", "-c:v", "libx264", str(raw))
+    normalize_fragment(raw, expected, codec="h264")
+
+    block_file_opens(monkeypatch, busy, 3, "win32")
+    normalize_fragment(raw, busy, codec="h264")
+
+    assert busy.read_bytes() == expected.read_bytes()
 
 
 def test_concatenation_keeps_a_fragment_of_a_few_tiny_frames(tmp_path: Path) -> None:
