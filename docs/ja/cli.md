@@ -147,6 +147,7 @@ jasna --input video.mp4 --scan-output video.scan.json
 | `--upscale-dlss5-style` | `default` | `default`、`natural`、`cinematic`。 |
 | `--upscale-dlss5-intensity` | `1.0` | DLSS 5 が光や質感を描き直す強さ、0〜2。 |
 | `--upscale swiftvr` / `relayvsr` | — | *(+modi)* SwiftVR または RelayVSR をフレーム全体に掛けます。`--swiftvr-repo` または `--relayvsr-repo` が必要です。`--secondary-restoration` と `--frame-generation` とは併用できません。worker のオプション（`--swiftvr-*`、`--relayvsr-*`）は二次復元と共通です。[worker_upscale.md](worker_upscale.md)。 |
+| `--upscale-order` | `after` | *(+modi)* `after`、`before`。LTX モデルと `--upscale relayvsr` の組み合わせで、`before` は元動画を先に拡大し、モザイクは元動画で検出して、拡大後の大きさで復元します。復元された部分はそのあと拡大を通りません。拡大した動画は、ジョブが終わるまで保存済みデータの中に置かれます。[worker_upscale.md](worker_upscale.md#ltx-の復元の前に拡大する--upscale-order-before)。 |
 | `--upscale-swiftvr-tile` | `1.25` | *(+modi)* `--upscale swiftvr` の 1 タイルの出力画素数の上限（メガピクセル）。下げると VRAM が減り、遅くなります。 |
 | `--upscale-swiftvr-window` | `89` | *(+modi)* `--upscale swiftvr` が 1 回に復元するフレーム数（33 以上）。 |
 

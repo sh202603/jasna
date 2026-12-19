@@ -27,6 +27,9 @@ jasna --input in.mp4 --output out.mp4 \
 - **Options.** `--swiftvr-repo`, `--swiftvr-python`, `--swiftvr-model-dir`, `--swiftvr-accel` and
   `--relayvsr-*` are the arguments of the secondary restoration. `--upscale-swiftvr-tile` and
   `--upscale-swiftvr-window` are for whole frames only.
+- **Order.** With an LTX model and `--upscale relayvsr`, `--upscale-order before` does the upscale
+  before the restoration (see
+  [Upscaling before the LTX restoration](#upscaling-before-the-ltx-restoration---upscale-order-before)).
 - **Not combinable.** `--secondary-restoration` (anything but `none`) and `--frame-generation`: the
   worker shares the GPU with the restoration, so nothing else is put beside it. The limits of
   `--upscale` in general (`--segments`, `--stream`) apply as well.
@@ -279,6 +282,123 @@ desktop held about 1.75 GiB this time.
 
 The user reviewed the outputs of this comparison by eye and judged SwiftVR's and RelayVSR's
 results to be on the same level.
+
+## Upscaling before the LTX restoration (`--upscale-order before`)
+
+With an LTX model and `--upscale relayvsr`, the default order (`after`) restores at the source
+resolution and RelayVSR then upscales the restored frames. `--upscale-order before` swaps the two:
+LTX restores on frames that are already upscaled, and what it restores does not pass through
+RelayVSR afterwards.
+
+```bash
+jasna --input in.mp4 --output out.mp4 --restoration-model-name ltx \
+    --upscale relayvsr --upscale-height 1080 --relayvsr-repo ~/RelayVSR --upscale-order before
+```
+
+### The order of the work
+
+The job runs in three steps.
+
+1. **Upscale.** RelayVSR upscales the source video with its mosaics still in place, and the result
+   is written as an intermediate file into the job's saved work (`.<output name>.jasna-resume`).
+   The worker then stops and leaves its VRAM to LTX.
+2. **Detect.** The LTX scan detects the mosaics on the frames of the source video and maps what it
+   finds to the upscaled size. Tracks, crops and canvases are planned in upscaled coordinates.
+3. **Restore.** Encode and compose read the frames of the intermediate file. The timestamps and
+   the audio of the output are those of the source video.
+
+Only the detection reads the source video because RelayVSR redraws the mosaic blocks, and the
+detection breaks up on the upscaled frames. On four clips the scan was run on the source video, on
+the video upscaled by RelayVSR and on the video brought to the same size with bicubic scaling
+(Linux, RTX 5080, `rfdetr-v6`, 2026-12-19).
+
+| Clip | Scanned | Frames with a detection | Tracks | IoU with the boxes of the source (mean) |
+|---|---|---|---|---|
+| 720x480, 890 frames | source | 890 | 2 | |
+| | RelayVSR to 1620x1080 | 890 | 2 | 0.94 |
+| | bicubic to 1620x1080 | 890 | 2 | 0.99 |
+| 852x480, 767 frames | source | 767 | 2 | |
+| | RelayVSR to 1916x1080 | 767 | 2 | 0.91 |
+| | bicubic to 1916x1080 | 767 | 2 | 0.98 |
+| 1280x720, 662 frames | source | 661 | 8 | |
+| | RelayVSR to 1920x1080 | 610 | 22 | 0.37 |
+| | bicubic to 1920x1080 | 662 | 9 | 0.94 |
+| 640x480, 11,641 frames | source | 9,224 | 16 | |
+| | RelayVSR to 1440x1080 | 8,853 | 57 | 0.84 |
+| | bicubic to 1440x1080 | 9,231 | 17 | 0.99 |
+
+The bicubic video keeps almost all of the detection, so what breaks it is RelayVSR's redrawing and
+not the size of the frame.
+
+### Measured with both orders
+
+Linux, RTX 5080 16 GB, 2026-12-19. LTX is kukkiri's `kiyo-ltx-v1.1` (512 px canvas), the output is
+HEVC at `cq=16`, worker defaults. Wall clock is process start to exit; the whole-GPU peak is the
+maximum of `nvidia-smi` polled every 0.5 s and includes about 1.6 GiB of the desktop.
+
+| Clip | Wall clock, `after` | Wall clock, `before` | of which upscale | of which LTX | Whole-GPU peak (`after` / `before`) | Intermediate file |
+|---|---|---|---|---|---|---|
+| 720x480, 890 frames (29.7 s) | 66.6 s | 68.3 s | 31.0 s | 34.0 s | 13.77 / 13.79 GiB | 51 MB |
+| 852x480, 767 frames (25.6 s) | 64.5 s | 63.3 s | 30.7 s | 29.6 s | 13.56 / 13.57 GiB | 36 MB |
+| 1280x720, 662 frames (26.5 s) | 110.6 s | 97.4 s | 53.0 s | 41.3 s | 13.95 / 13.91 GiB | 20 MB |
+| 640x480, 11,641 frames (388.5 s) | 596.2 s | 617.5 s | 302.8 s | 311.5 s | 14.26 / 14.20 GiB | 586 MB |
+
+The K/V cache was on the GPU in every run. The 720x480 clip was also measured once with `before`
+right after the test suite, and took 85.4 s then (upscale 45.1 s). For all four clips the frame
+count and the video timestamps of the output equal those of the `after` output, and for the
+640x480 clip, the one with audio, the number of audio packets (12,137) equals the input's.
+
+The user compared, for the same four clips, the output of the `before` processing with the output
+of `after` in side-by-side videos whose left and right were not disclosed.
+
+- 720x480: about the same, `before` more natural; `after` slightly too sharp.
+- 852x480: about the same, the fingers slightly sharper with `before`, which the user preferred.
+- 1280x720: no difference that could be told.
+- 640x480 (6 min 28 s): about the same, `before` more natural. In one scene something that looked
+  like a mosaic showed for a moment with `before` (judged acceptable).
+
+These were outputs of a prototype in which only the detection was switched to the source video.
+Between the output of `--upscale-order before` and the prototype's the PSNR is 50.4 to 55.4 dB on
+the four clips (LTX output varies slightly from run to run, so the two are not equal pixel for
+pixel).
+
+### The intermediate file
+
+- **Format.** HEVC (`cq=16` with NVENC). Its bitrate ceiling does not follow the bitrate of the
+  source video; it is 1 bit per pixel per frame (about 62 Mbit/s for 1080p at 30 fps).
+  For the clips measured above it came to 45 to 103 MB per minute of video.
+- **Place and lifetime.** It is kept in the job's saved work (`render/upscaled/`) and goes away
+  with the saved work when the job is done. With `--working-directory` it is under that directory.
+- **Resume.** A job interrupted after the upscale has finished resumes at LTX with the same
+  command and reuses the intermediate file. A job interrupted during the upscale does the upscale
+  again from the start.
+- **Changed settings.** Changing output settings such as the codec or the CQ keeps the
+  intermediate file and the saved LTX work. Changing `--upscale-height`, `--upscale-strength`,
+  `--relayvsr-window-size`, `--relayvsr-wan-weights` or `--relayvsr-kv-cache-dtype` no longer
+  matches the saved work, and jasna asks whether to discard it.
+- **Effect on the picture.** The parts that are not restored are encoded twice, once in the
+  intermediate file and once in the output. Between the intermediate file and the output
+  (`cq=16`), the luma PSNR of the parts that were not restored was 50.1 to 52.8 dB (the four clips
+  above, measured on the prototype).
+
+### Limits of `before`
+
+- Only with `--upscale relayvsr` and an LTX model. `--upscale swiftvr`, BasicVSR++ and
+  `--restoration-model-name none` are startup errors.
+- The limits of `--upscale` stay (`--secondary-restoration`, `--frame-generation`, `--segments`
+  and `--stream` cannot be combined).
+- The worker is started again for every video, because it is stopped after each upscale to leave
+  its VRAM to LTX. With a folder input every video adds the loading of the weights (2.6 s on this
+  machine).
+- LTX plans at the upscaled size, so the same mosaic gets a larger crop. A mosaic that fits the
+  512 px canvas in the source video can become one that `--ltx-large-canvas` applies to (a crop
+  over 640 px).
+- The margin by which a detected outline is widened is a fixed number of pixels (20 px), so it is
+  relatively narrower on upscaled frames. On the bicubic videos the area of the outlines was 0.78
+  to 0.92 times that of the source video.
+- Not measured: Windows, VR, upscaling to 2160p, the 768 px canvas, the `--ltx-auto-split` route
+  that sends small mosaics to BasicVSR++, the official LTX weights, the intermediate file with
+  encoders other than NVENC.
 
 ## Beside the restoration
 
@@ -643,8 +763,10 @@ wrong (2026-12-07).
 - `--upscale swiftvr` and `--upscale relayvsr` cannot be combined with `--frame-generation`
   (startup error): a 4K frame generator next to the worker has not been measured. Run two passes
   with `--restoration-model-name none` when you need both.
-- There is no resume. A long `swiftvr` or `relayvsr` job that stops starts over (RelayVSR's
-  `--resume` belongs to RelayVSR's own command and is not available here).
+- The upscale itself cannot be resumed. When a long `swiftvr` or `relayvsr` job stops, the upscale
+  starts over (RelayVSR's `--resume` belongs to RelayVSR's own command and is not available
+  here). With `--upscale-order before`, an upscale that has finished is reused when the job
+  resumes.
 - CLI only; not in the GUI.
 - The measurements before [Weight streaming](#weight-streaming---relayvsr-wan-offload) are those
   of `0.12.4+modi`, without weight streaming. Measurements of `0.13.0+modi` go into
@@ -658,6 +780,11 @@ wrong (2026-12-07).
   `_frame_writer` in `jasna/pipeline.py` puts the writer at the output.
 - `jasna/cli_modi.py`: the `--upscale` choices, the `--upscale-swiftvr-*` arguments and the
   startup checks (`_check_worker_upscale`).
+- `jasna/upscale/first.py`: the upscale of `--upscale-order before` (writing, reusing and reading
+  back the intermediate file). `_upscale_first` in `jasna/pipeline.py` calls it, and `_run_ltx`
+  hands LTX the frames of the intermediate file and the frames of the source video for the scan.
+  The scan's source is `LtxSpan.scan_frames` (`jasna/ltx/spans.py`); the match with the saved work
+  is in `jasna/job_resume.py`.
 - `jasna/upscale/clip_writer.py`: the `ClipUpscaler` protocol and `ClipUpscaleWriter` (windows,
   overlap, crossfade).
 - `jasna/upscale/swiftvr.py`: `SwiftvrWorker` (spawning the worker, the wire),
@@ -676,4 +803,5 @@ wrong (2026-12-07).
   checkpoints of each factor and whether the checkout has weight streaming.
 - Tests: `tests/test_frame_upscale_modi.py`, `test_clip_upscale_writer.py`,
   `test_swiftvr_frame_worker.py`, `test_upscale_swiftvr.py`, `test_stream_upscale_writer.py`,
-  `test_upscale_relayvsr.py`, `test_relayvsr_frame_worker.py` (all CPU).
+  `test_upscale_relayvsr.py`, `test_relayvsr_frame_worker.py`, `test_upscale_first_modi.py`
+  (all CPU).

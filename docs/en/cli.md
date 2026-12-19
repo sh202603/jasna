@@ -147,6 +147,7 @@ restore options such as `--codec`, `--segments` or `--restoration-model-name`.
 | `--upscale-dlss5-style` | `default` | `default`, `natural`, `cinematic`. |
 | `--upscale-dlss5-intensity` | `1.0` | How strongly DLSS 5 reworks lighting and surfaces, 0–2. |
 | `--upscale swiftvr` / `relayvsr` | — | *(+modi)* Runs SwiftVR or RelayVSR on whole frames. Needs `--swiftvr-repo` or `--relayvsr-repo`. Cannot be combined with `--secondary-restoration` or `--frame-generation`. The worker options (`--swiftvr-*`, `--relayvsr-*`) are the ones of the secondary restoration. See [worker_upscale.md](worker_upscale.md). |
+| `--upscale-order` | `after` | *(+modi)* `after` or `before`. With an LTX model and `--upscale relayvsr`, `before` upscales the source video first, detects the mosaics on the source video and restores at the upscaled size. What is restored does not pass through the upscaler afterwards. The upscaled video is kept in the saved work until the job is done. See [worker_upscale.md](worker_upscale.md#upscaling-before-the-ltx-restoration---upscale-order-before). |
 | `--upscale-swiftvr-tile` | `1.25` | *(+modi)* `--upscale swiftvr`: largest tile in megapixels after upscaling. Lower needs less VRAM and is slower. |
 | `--upscale-swiftvr-window` | `89` | *(+modi)* `--upscale swiftvr`: frames restored per call (33 or more). |
 

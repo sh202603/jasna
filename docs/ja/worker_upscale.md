@@ -21,6 +21,7 @@ jasna --input in.mp4 --output out.mp4 \
 
 - **高さ**：`--upscale-height` は 480〜4320 の偶数で、幅は縦横比を保つ。入力の高さがこれ以上の動画は拡大しない。
 - **オプション**：`--swiftvr-repo`、`--swiftvr-python`、`--swiftvr-model-dir`、`--swiftvr-accel` と `--relayvsr-*` は二次復元と同じ引数を使う。全画面用は `--upscale-swiftvr-tile` と `--upscale-swiftvr-window` である。
+- **復元との順序**：LTX モデルと `--upscale relayvsr` の組み合わせでは、`--upscale-order before` で拡大を復元の前に行える（「[LTX の復元の前に拡大する](#ltx-の復元の前に拡大する--upscale-order-before)」）。
 - **併用できないもの**：`--secondary-restoration`（`none` 以外すべて）と `--frame-generation`。worker が復元と同じ GPU に同居するので、VRAM を分け合う相手を置かない。`--upscale` 全般の制約（`--segments`、`--stream`）もそのまま掛かる。
 - **worker の寿命**：最初に拡大する動画で起動し、フォルダ入力では後続の動画で使い回す。
 - **GUI**：選べない。CLI だけである。
@@ -198,6 +199,89 @@ GPU 全体のピークは `nvidia-smi` の 0.5 秒ポーリングの最大値で
 - **`bf16` は 16 GB では遅い**：VRAM が上限近くまで埋まり、速度が半分以下になった。指標は `fp8` とほぼ同じである。
 
 利用者がこの比較の出力を目視し、SwiftVR と RelayVSR の仕上がりは同等と判断した。
+
+## LTX の復元の前に拡大する（`--upscale-order before`）
+
+`--upscale relayvsr` を LTX モデルと使うとき、既定（`after`）では LTX が元の解像度で復元し、復元済みのフレームを RelayVSR が拡大する。
+`--upscale-order before` はこの順序を入れ替え、拡大済みのフレームの上で LTX に復元させる。
+復元された部分は、そのあと RelayVSR を通らない。
+
+```bash
+jasna --input in.mp4 --output out.mp4 --restoration-model-name ltx \
+    --upscale relayvsr --upscale-height 1080 --relayvsr-repo ~/RelayVSR --upscale-order before
+```
+
+### 処理の順序
+
+ジョブは次の 3 段で進む。
+
+1. **拡大**：元動画をモザイクが残ったまま RelayVSR で拡大し、ジョブの保存済みデータ（`.<出力名>.jasna-resume`）の中に中間ファイルとして書く。終わると worker を止め、VRAM を LTX に明け渡す。
+2. **検出**：LTX の scan は元動画のフレームでモザイクを検出し、検出結果を拡大後の大きさに写す。トラック、crop、canvas は拡大後の座標で計画する。
+3. **復元**：encode と compose は中間ファイルのフレームを読む。出力のタイムスタンプと音声は元動画のものを使う。
+
+検出だけ元動画で行うのは、RelayVSR がモザイクのブロックを描き変え、拡大後のフレームでは検出が途切れるためである。
+4 本の素材で、元動画、RelayVSR で拡大した動画、bicubic で同じ大きさにした動画のそれぞれに scan を掛けて比べた（Linux、RTX 5080、`rfdetr-v6`、2026-12-19）。
+
+| 素材 | scan の対象 | 検出のあるフレーム | トラック数 | 元動画の検出枠との IoU（平均） |
+|---|---|---|---|---|
+| 720×480、890 フレーム | 元動画 | 890 | 2 | |
+| | RelayVSR で 1620×1080 | 890 | 2 | 0.94 |
+| | bicubic で 1620×1080 | 890 | 2 | 0.99 |
+| 852×480、767 フレーム | 元動画 | 767 | 2 | |
+| | RelayVSR で 1916×1080 | 767 | 2 | 0.91 |
+| | bicubic で 1916×1080 | 767 | 2 | 0.98 |
+| 1280×720、662 フレーム | 元動画 | 661 | 8 | |
+| | RelayVSR で 1920×1080 | 610 | 22 | 0.37 |
+| | bicubic で 1920×1080 | 662 | 9 | 0.94 |
+| 640×480、11,641 フレーム | 元動画 | 9,224 | 16 | |
+| | RelayVSR で 1440×1080 | 8,853 | 57 | 0.84 |
+| | bicubic で 1440×1080 | 9,231 | 17 | 0.99 |
+
+bicubic の動画では検出がほぼ元どおり残るので、途切れの原因はフレームの大きさではなく RelayVSR の描き変えである。
+
+### 実測
+
+Linux、RTX 5080 16 GB、2026-12-19。
+LTX は kukkiri の `kiyo-ltx-v1.1`（canvas 512 px）、出力は HEVC の `cq=16`、worker の設定は既定値である。
+壁時計はプロセスの起動から終了までで、GPU 全体のピークは `nvidia-smi` の 0.5 秒ポーリングの最大値（デスクトップの常駐約 1.6 GiB を含む）である。
+
+| 素材 | `after` の壁時計 | `before` の壁時計 | うち拡大 | うち LTX | GPU 全体のピーク（`after` / `before`） | 中間ファイル |
+|---|---|---|---|---|---|---|
+| 720×480、890 フレーム（29.7 秒） | 66.6 秒 | 68.3 秒 | 31.0 秒 | 34.0 秒 | 13.77 / 13.79 GiB | 51 MB |
+| 852×480、767 フレーム（25.6 秒） | 64.5 秒 | 63.3 秒 | 30.7 秒 | 29.6 秒 | 13.56 / 13.57 GiB | 36 MB |
+| 1280×720、662 フレーム（26.5 秒） | 110.6 秒 | 97.4 秒 | 53.0 秒 | 41.3 秒 | 13.95 / 13.91 GiB | 20 MB |
+| 640×480、11,641 フレーム（388.5 秒） | 596.2 秒 | 617.5 秒 | 302.8 秒 | 311.5 秒 | 14.26 / 14.20 GiB | 586 MB |
+
+どの実行でも K/V キャッシュは GPU に置かれた。
+720×480 の `before` はテスト一式の直後にも 1 回測っており、そのときは 85.4 秒（拡大 45.1 秒）だった。
+4 本とも、出力のフレーム数と映像のタイムスタンプは `after` の出力と一致し、音声のある 640×480 の素材では音声のパケット数（12,137）も入力と一致した。
+
+利用者が、同じ 4 本について `before` に当たる処理の出力と `after` の出力を、左右を伏せて並べた動画で見比べた。
+
+- 720×480：ほぼ同等で、`before` のほうが自然。`after` は若干シャープすぎる。
+- 852×480：ほぼ同等で、`before` のほうが指の描画が若干シャープ。利用者の好みは `before`。
+- 1280×720：区別がつかない。
+- 640×480（6 分 28 秒）：ほぼ同等で、`before` のほうが自然。`before` には一瞬モザイク様のものが現れる場面があった（許容範囲との判断）。
+
+この目視は、検出だけを元動画に差し替えた試作の出力で行った。
+`--upscale-order before` の出力と試作の出力の差は、4 本で PSNR 50.4〜55.4 dB である（LTX の出力は実行ごとにわずかに変わるので、画素単位では一致しない）。
+
+### 中間ファイル
+
+- **形式**：HEVC（NVENC は `cq=16`）で、ビットレートの上限は元動画のビットレートに連動させず、1 画素 1 フレームあたり 1 ビット（1080p の 30 fps で約 62 Mbit/s）にしてある。上の実測の素材では、動画 1 分あたり 45〜103 MB だった。
+- **置き場所と寿命**：ジョブの保存済みデータの中（`render/upscaled/`）に置き、ジョブが完了すると保存済みデータごと消える。`--working-directory` を指定していれば、その下になる。
+- **再開**：拡大が終わったあとで中断したジョブは、同じコマンドで中間ファイルを使い回して LTX から再開する。拡大の途中で中断した場合は、拡大を最初からやり直す。
+- **設定を変えたとき**：コーデックや CQ のような出力側の設定を変えても、中間ファイルと LTX の保存済みデータは使い回す。`--upscale-height`、`--upscale-strength`、`--relayvsr-window-size`、`--relayvsr-wan-weights`、`--relayvsr-kv-cache-dtype` を変えると保存済みデータと合わなくなり、破棄するかを尋ねる。
+- **画質への影響**：復元されない部分も、中間ファイルと出力で 2 回エンコードされる。中間ファイルと出力（`cq=16`）の差は、復元されない領域の輝度で PSNR 50.1〜52.8 dB だった（上の 4 本、試作での計測）。
+
+### `before` の制約
+
+- `--upscale relayvsr` と LTX モデルの組み合わせだけで使える。`--upscale swiftvr`、BasicVSR++、`--restoration-model-name none` では起動時にエラーになる。
+- `--upscale` の制約（`--secondary-restoration`、`--frame-generation`、`--segments`、`--stream` と併用できない）はそのまま掛かる。
+- worker は動画ごとに起動し直す。拡大が終わるたびに止めて VRAM を LTX に渡すためで、フォルダ入力では動画 1 本につき重みの読み込み（本機で 2.6 秒）が加わる。
+- LTX は拡大後の大きさで計画するので、同じモザイクでも crop が大きくなる。元動画では 512 px の canvas に収まっていたモザイクが、`--ltx-large-canvas` の対象（crop が 640 px 超）になることがある。
+- 検出の輪郭を広げる幅は画素数で固定（20 px）なので、拡大後のフレームでは相対的に狭くなる。bicubic の動画での輪郭の面積は、元動画の 0.78〜0.92 倍だった。
+- 測っていないもの：Windows、VR、2160p への拡大、768 px の canvas、小さいモザイクを BasicVSR++ へ回す `--ltx-auto-split` の経路、公式の LTX 重み、NVENC 以外のエンコーダーでの中間ファイル。
 
 ## 復元との同居
 
@@ -454,7 +538,7 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 ## 挙動と制約
 
 - `--upscale swiftvr` と `--upscale relayvsr` は `--frame-generation` と併用できない（起動時エラー）。4K の生成器と worker の同居を測っていないためで、必要なら `--restoration-model-name none` で 2 回に分けて実行する。
-- 中断からの再開は無い。`swiftvr` や `relayvsr` の長時間ジョブを止めると最初からやり直しになる（RelayVSR の `--resume` は RelayVSR のコマンドの機能で、ここからは使えない）。
+- 拡大そのものは中断から再開できない。`swiftvr` や `relayvsr` の長時間ジョブを止めると、拡大は最初からやり直しになる（RelayVSR の `--resume` は RelayVSR のコマンドの機能で、ここからは使えない）。`--upscale-order before` で拡大が終わっていれば、その結果は再開で使い回す。
 - CLI のみで、GUI には出ない。
 - 「[重みの先読み](#重みの先読み--relayvsr-wan-offload)」より前の実測は `0.12.4+modi` のもので、先読みは入っていない。`0.13.0+modi` での再計測は [changes_vs_upstream.md の付録 B](changes_vs_upstream.md#付録-b-リベース履歴) に書く。
 
@@ -462,6 +546,7 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 
 - `jasna/session_factory.py`：`worker_upscale_writer`（worker の起動と writer の組み立て）、`worker_upscale_ltx_warning`、`relayvsr_wan_offload`（先読みを使うかの判定）、`relayvsr_reserve_bytes`（K/V キャッシュの判定に渡す jasna の取り分）。`jasna/pipeline.py` の `_frame_writer` が出力段に入れる。
 - `jasna/cli_modi.py`：`--upscale` の選択肢と `--upscale-swiftvr-*` の引数、起動時の検査（`_check_worker_upscale`）。
+- `jasna/upscale/first.py`：`--upscale-order before` の拡大（中間ファイルの作成、再利用、読み戻し）。`jasna/pipeline.py` の `_upscale_first` が呼び、`_run_ltx` が中間ファイルのフレームと scan 用の元動画のフレームを LTX に渡す。scan の読み込み元は `LtxSpan.scan_frames`（`jasna/ltx/spans.py`）、保存済みデータとの照合は `jasna/job_resume.py` にある。
 - `jasna/upscale/clip_writer.py`：`ClipUpscaler` プロトコルと `ClipUpscaleWriter`（窓、重なり、クロスフェード）。
 - `jasna/upscale/swiftvr.py`：`SwiftvrWorker`（worker の起動と wire）、`SwiftvrClipUpscaler`、倍率の選択。
 - `jasna/restorer/swiftvr_frame_worker.py`：SwiftVR venv で動く worker（タイルの割り付け、合成、色補正）。モデルの扱いは `swiftvr_inline_worker.py` を path で読んで共有する。
@@ -469,4 +554,4 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 - `jasna/upscale/relayvsr.py`：`RelayvsrWorker`（worker の起動と wire）、`RelayvsrStreamUpscaler`。
 - `jasna/restorer/relayvsr_frame_worker.py`：RelayVSR venv で動く worker。動画のフレームを stdin から読むジェネレーターとして `stream.frames()` に渡す。wire の定義はこのファイルの冒頭にある。
 - `jasna/restorer/relayvsr_common.py`：`--relayvsr-*` のパスの検査、倍率ごとの重みの組、checkout が先読みに対応しているかの検査。
-- テスト：`tests/test_frame_upscale_modi.py`、`test_clip_upscale_writer.py`、`test_swiftvr_frame_worker.py`、`test_upscale_swiftvr.py`、`test_stream_upscale_writer.py`、`test_upscale_relayvsr.py`、`test_relayvsr_frame_worker.py`（いずれも CPU）。
+- テスト：`tests/test_frame_upscale_modi.py`、`test_clip_upscale_writer.py`、`test_swiftvr_frame_worker.py`、`test_upscale_swiftvr.py`、`test_stream_upscale_writer.py`、`test_upscale_relayvsr.py`、`test_relayvsr_frame_worker.py`、`test_upscale_first_modi.py`（いずれも CPU）。
