@@ -257,6 +257,9 @@ class SessionConfig:
     # +modi: "after" upscales the restored frames; "before" upscales the source first and restores
     # at the output size (``jasna/upscale/first.py``).
     upscale_order: str = "after"
+    # +modi: LTX restores the whole frame of every scene instead of detected mosaics
+    # (``jasna/ltx/full_frame.py``); no detector runs.
+    ltx_full_frame: bool = False
 
     @property
     def upscales_first(self) -> bool:
@@ -346,6 +349,21 @@ class SessionConfig:
                 raise ValueError("--upscale-order before needs --upscale relayvsr")
             if self.restoration_model_name != "ltx":
                 raise ValueError("--upscale-order before needs an LTX model (--restoration-model-name ltx)")
+        if self.ltx_full_frame:  # +modi: the same rules as ``cli_modi._check_full_frame``
+            if self.restoration_model_name != "ltx":
+                raise ValueError("--ltx-full-frame needs an LTX model (--restoration-model-name ltx)")
+            if self.ltx_auto_split_percent is not None:
+                raise ValueError("--ltx-full-frame cannot be combined with --ltx-auto-split")
+            if self.secondary_restoration != "none":
+                raise ValueError(
+                    f"--ltx-full-frame cannot be combined with --secondary-restoration {self.secondary_restoration}"
+                )
+            if self.ltx_large_canvas:
+                raise ValueError("--ltx-full-frame restores the frame at its own resolution; --ltx-large-canvas does not apply")
+            if self.auto_segments:
+                raise ValueError("--ltx-full-frame cannot be combined with --segments auto (no detector finds the scenes)")
+            if self.upscale_order == "before":
+                raise ValueError("--ltx-full-frame cannot be combined with --upscale-order before")
         if not 0.0 <= self.upscale_dlss5_intensity <= 2.0:
             raise ValueError("DLSS 5 intensity must be in [0, 2]")
 

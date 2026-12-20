@@ -16,7 +16,7 @@
 | --- | --- |
 | [1. この公開ビルドの範囲](#1-この公開ビルドの範囲) | 公開ソースではできないこと（支援者モデル、リリース版の LTX 重み） |
 | [2. 機能一覧](#2-機能一覧) | modi の全機能・切り替え方・状態・詳細ドキュメントを 1 表に |
-| [3. 復元モデル](#3-復元モデル) | SwiftVR / SwiftVR distill 二次復元、LTX の window の鮮明化と描き直し、RTX Super Res の追加オプション、kukkiri の LTX 重み、自前 LTX モデルの学習 |
+| [3. 復元モデル](#3-復元モデル) | SwiftVR / SwiftVR distill 二次復元、LTX の window の鮮明化と描き直し、RTX Super Res の追加オプション、kukkiri の LTX 重み、自前 LTX モデルの学習、LTX のフレーム全体の復元 |
 | [4. 動画全体の処理](#4-動画全体の処理) | フレーム生成の 4x と `rife` / `rtx` バックエンド、SwiftVR / RelayVSR の全画面アップスケール |
 | [5. GUI](#5-gui) | modi 機能の設定項目 |
 | [6. このブランチで保持しているバグ修正](#6-このブランチで保持しているバグ修正) | upstream に無い修正 |
@@ -54,6 +54,7 @@
 | 二次復元 | RTX Super Res の追加オプション | `--rtx-strength`、`--rtx-highbitrate` | オプトイン。目視確認済み | [3.5](#35-rtx-super-res-の追加オプション) |
 | LTX | kukkiri の LTX 重み: 公開されているモザイク復元用の LTX-2.5 重み（`kiyo-ltx-v1`、`kiyo-ltx-v1.1`、`kiyo-ltx-v1.2`）を変換して LTX 経路で使う | `scripts/ltx_lora_training/convert_kukkiri_ltx.py`、`--restoration-model-name ltx --restoration-model-path <フォルダー>` | v0.13.0 ベースは Linux で確認（2026-12-06、RTX 5080 16 GB）: 512 px と 768 px の canvas、`--ltx-fast`、`--ltx-auto-split`、二次復元 4 種、フレーム生成、全画面アップスケールが完走。Windows でも確認（2026-12-06、RTX 5080）: `--ltx-fast` を除く同じ構成が完走し、出力は利用者の目視で問題なし、Linux と同等。`kiyo-ltx-v1.1` は v0.13.1 ベースの Linux で確認（2026-12-14）: 変換と 7 構成の実行が完走、利用者の目視では v1 の出力と大きな違いなし（2 素材）。Windows でも確認（2026-12-14、RTX 5060 Ti）: 変換と 6 構成の実行が完走、利用者の目視で v1 と同等。`kiyo-ltx-v1.2` は Linux で確認（2026-12-17）: 変換と 7 構成の実行が完走、利用者の目視では 9 本中 7 本が v1.1 と同等、2 本で違いあり。Windows でも確認（2026-12-17、RTX 5060 Ti）: 変換と 6 構成の実行が完走、時間は v1.1 と同じ、出力は利用者の目視で問題なし、Linux と同等（v1.1 との優劣は比べていない） | [ltx_kukkiri.md](ltx_kukkiri.md)、[3.6](#36-kukkiri-の-ltx-重みltx_kukkirimd) |
 | LTX | 自前モデルの学習: 公開の LTX-2.3 チェックポイントの変換と、jasna の LTX 経路向け IC-LoRA の学習 | `scripts/ltx_lora_training/` | Linux で変換・学習・推論まで検証済み（v0.11.3 ベース）、Windows と ARM64 は未検証 | [ltx_lora_training.md](ltx_lora_training.md)、[3.7](#37-自前-ltx-モデルの学習scriptsltx_lora_training) |
+| LTX | フレーム全体の復元: モザイクを検出せず、場面ごとにフレーム全体を元の解像度のまま LTX で復元する | LTX モデル + `--ltx-full-frame`（CLI のみ。`--ltx-auto-split` は指定が無ければ 0 になる） | Linux で確認（2026-12-20、RTX 5080、`kiyo-ltx-v1.2`）: 480p と 720p の 6 本と `--segments` の範囲指定が完走。利用者の目視は試作の出力で実施。720p を超える動画と Windows は未実行 | [ltx_kukkiri.md](ltx_kukkiri.md#6-フレーム全体を復元する--ltx-full-frame)、[3.8](#38-ltx-のフレーム全体の復元--ltx-full-frame) |
 | 動画全体 | フレーム生成: upstream の 2x RTX フレーム生成の上に 4x、RIFE バックエンド、RTX 品質モード | `--frame-generation 2x\|4x`、`--frame-generation-backend rtx\|rife`、`--frame-generation-rtx-mode` | v0.13.0 ベースは Linux で確認（2026-12-06）: RTX の 2x と 4x、RIFE（GPU と CPU エンコーダ）、`--restoration-model-name none` での 2 パス、LTX との併用。フレーム数は期待どおり、出力の目視は未実施 | [frame_generation.md](frame_generation.md)、[4.1](#41-フレーム生成) |
 | 動画全体 | SwiftVR / RelayVSR の全画面アップスケール | `--upscale swiftvr\|relayvsr`（二次復元・フレーム生成とは排他、CLI のみ）、`--upscale-order before`（LTX + `relayvsr`） | v0.13.0 ベースは Linux で確認（2026-12-06）: 復元と同じ実行、`--restoration-model-name none` での 2 パス、LTX（kukkiri）+ `relayvsr` が完走、フレーム生成との併用は拒否。出力の目視は未実施。`--upscale-order before` は Linux で確認（2026-12-19）: 4 本が完走、中断からの再開、利用者の目視は試作の出力で実施。v0.13.2 ベースは Linux と Windows で確認（2026-12-20）: 完走、中断からの再開、利用者の目視 | [worker_upscale.md](worker_upscale.md)、[4.2](#42-swiftvr--relayvsr-の全画面アップスケール--upscale-swiftvr--relayvsr) |
 | パッケージング | Windows 向け Nuitka バンドル | `scripts/build_nuitka.py` | 実験的、Windows のみ。`v0.13.0` ベースでは未検証 | [frozen_build.md](frozen_build.md)、[7](#7-ビルド依存パッケージング) |
@@ -196,6 +197,16 @@ jasna の LTX 経路はモデルフォルダの平文 safetensors を読み込�
 - **コード**: `scripts/ltx_lora_training/` のみで、ランタイムは変更なし。素のチェックポイントも変換して動きますが参照を写すだけで、復元能力を足すのは IC-LoRA です。
 - **状態**（Linux、RTX 5080、2026-10-30）: 公開した変換器は作者の既存モデルをビット一致で再現。rank 32 の IC-LoRA は 11〜12 s/step、VRAM 12.6 GB、RAM 32 GB で学習。INT8 と bf16 のモデルがどちらも jasna で動く（bf16 は torch.compile 経路で大半のブロックをホスト RAM からストリーミングし、window あたり約 2 倍遅い）。モデルはモザイクを復元するがリリース版より柔らかく、作者の目視では kukkiri の重み（[3.6](#36-kukkiri-の-ltx-重みltx_kukkirimd)）のほうがよく復元します。学習済みの重みは公開しない。Windows と ARM64 は未検証。`v0.13.0` ベースでは未実行です。
 
+### 3.8 LTX のフレーム全体の復元（`--ltx-full-frame`）
+
+通常の LTX の処理は、検出器が見つけたモザイクだけを復元します。`--ltx-full-frame`（CLI のみ、既定オフ、2026-12-20）は検出を行わず、場面ごとにフレーム全体を元の解像度のまま LTX に渡し、すべての画素を LTX の出力で置き換えます。検出器が拾わない加工（ぼかしなど）が画面に掛かった動画のためのオプションで、考え方は kukkiri の `--full-frame` と同じです。使い方、時間と VRAM の実測は [ltx_kukkiri.md の 6 節](ltx_kukkiri.md#6-フレーム全体を復元する--ltx-full-frame)にあります。
+
+- **処理**: scan は検出器を呼ばず、場面の切り替わりだけを探して、場面ごとに 1 本のトラックを作ります。フレームは縮小せず、下と右を補って長方形の canvas に載せます（1280x720 は 1280x736、960x720 は 1024x736、640x480 は 768x480）。canvas は 32 の倍数で、1 フレームのトークン数が 8 の倍数になり（native block の INT8 カーネルの制約）、高さが正方形の canvas（256、512、768）に重ならない最小のものです。encode、denoise、decode、compose は通常の経路をそのまま通ります。compose にはフレーム全体の輪郭を渡すので、マスクは全面 1、色合わせの補正は 0 になり、全画素が置き換わります。
+- **コード**: `jasna/ltx/full_frame.py`（canvas の規則、場面ごとの計画、速度の記録の鍵、`--segments` の decode 予算、検査と警告）、`cli_modi` の引数と検査。upstream のファイルへの変更は、そこを呼ぶ数行です（`ltx/restore.py` の `scan_span`、`ltx/encode_pass.py` の window のバッファの幅、`ltx/camera.py` の `CropFrame.canvas_hw`、`ltx_job.py`、`pipeline.py`、`session_config.py`、`job_resume.py`、`settings_tag.py`）。LTX だけのジョブでは検出器を読み込みません。速度の記録は canvas の大きさごとの別の項目に保存し、再開の指紋と出力の設定タグにはオプションの印が入ります。
+- **制限**: 確認したのは 16 GB の GPU で 720p までです。それより大きい動画は警告を出して続け、VRAM が足りなければメモリ不足のエラーで止まります（1920x1080 は未実行）。`--secondary-restoration`、`--ltx-large-canvas`、`--segments auto`、`--upscale-order before`、VR の動画とは併用できません。`--ltx-auto-split` は指定が無ければ 0 になります。すべての画素が生成した画素に置き換わり、加工の無い部分も描き直されます。GUI にはありません。
+- **状態**（Linux、RTX 5080、2026-12-20、`kiyo-ltx-v1.2`）: 480p と 720p の 6 本（359 から 2869 フレーム）が完走し、フレーム数は期待どおりでした。1280x720 では denoise が 4.33 秒 / window-step（512 px の canvas は 0.82 秒）、カード全体の VRAM の最大は 13.8 から 15.5 GB です。`--segments` の範囲指定（1 範囲と 2 範囲）も完走しました。利用者は、製品コードにする前の試作の出力 9 本を、kukkiri 本体（Windows、`kiyo-ltx-v1.1`、`--full-frame`）の出力と目視で比べ、同等の水準でした。製品コードは試作と同じ計画を作り、続けて実行した 1 組では出力の全フレームがビット単位で一致しました。オプションを付けない実行は、LTX を使わない 3 構成の出力が変更の前とビット単位で一致し、LTX の 5 構成の差は輝度の PSNR で平均 46.8 から 51.6 dB でした（同じ版を 2 回実行したときの差は 46 から 50 dB）。Windows では実行していません。
+- テスト: `tests/test_ltx_full_frame_modi.py`。
+
 ---
 
 ## 4. 動画全体の処理
@@ -284,6 +295,7 @@ upstream の `--upscale`（`span`、`realplksr`、`rtx-super-res`、`dlss5`）�
 | LTX の `rtx-super-res`（window の鮮明化） | ✗ | ✓ | ✓ | ✓ | ✓（LTX の window だけ） | ✓ | upstream の二次復元 |
 | `--frame-generation 4x`、`rife` バックエンド | ✗ | ✗ | 該当なし | ✓ | ✓ | ✓ | ✓ |
 | `--upscale swiftvr` / `relayvsr` | ✗ | ✗ | ✗（none） | 該当なし | ✓ | ✓（warn あり） | ✓ |
+| `--ltx-full-frame`（LTX のフレーム全体の復元） | ✗ | ✓（範囲指定。`auto` は ✗） | 未検証 | 未検証（`--upscale-order before` は ✗） | 自動で 0（0 より大きい値の明示は ✗） | ✓（二次復元と `--ltx-large-canvas` は ✗） | ✗ |
 
 補足: LTX 一次は upstream の規則で `--stream` 不可。`--ltx-auto-split` は v0.13.1 から既定で有効ですが、LTX の window を描き直す 3 種を選ぶと、指定が無ければ自動で無効になります（0 より大きい値の明示はエラー）。`--upscale swiftvr` / `relayvsr` はどの二次復元とも併用できません。`rtx` フレーム生成バックエンドは compute capability 8.9 以上。`swiftvr-inline` と `--ltx-large-canvas` は 20 GB 未満の GPU で拒否。`relayvsr` も、重みの先読み（`--relayvsr-wan-offload`）が効いていなければ拒否。
 
@@ -585,6 +597,7 @@ git checkout modi-v0124-final
 - **`--upscale-order before` と Lada YOLO の検出**（2026-12-27 修正）: `--detection-model` に Lada YOLO のモデル（`lada-yolo-v2` など）を指定した `--upscale-order before` のジョブで、モザイクが復元されずに残っていました。YOLO の検出器が、検出した領域を拡大後の大きさではなく元動画の大きさの座標で返していたので、復元する領域が拡大後のフレームの左上に 1/2 の大きさで置かれていました。RF-DETR のモデル（既定）と `--upscale-order after` にはこの問題はなく、動作も出力も変わりません。該当する組み合わせで作った出力は、作り直しが要ります。修正の前に中断したジョブは、保存済みの検出結果が誤ったまま再開されるので、保存済みデータ（`.<出力名>.jasna-resume`）を消してからやり直します。640×480、59 分の素材を 960p にした出力に同じ検出器を掛け直すと、検出のあるフレームは修正の前が 48.4%、修正の後が 10.0% でした（入力は 58.5%。Linux、RTX 5080）。
 - **`--relayvsr-fast`**（2026-12-26 追加、既定 `auto`）: RelayVSR の worker を INT8 の設定で動かすオプションです（[4.2](#42-swiftvr--relayvsr-の全画面アップスケール--upscale-swiftvr--relayvsr)）。RelayVSR の checkout が `a2e5896` より前なら、動作も保存済みデータの照合も変わりません。checkout を `a2e5896` 以降へ `git pull` で更新すると（依存の変更は無く、`uv sync` のやり直しは要りません）、`--upscale relayvsr` と `--secondary-restoration relayvsr` は指定が無くても INT8 の設定で動きます。速くなり、出力がわずかに変わり、`--upscale-order before` の途中のジョブは保存済みデータと合わなくなります。`--relayvsr-fast off` で更新の前と同じ動作になります。
 - **ソースファイルのライセンスの表記**: フォークだけのソースファイルに SPDX ヘッダーを入れました（[7](#7-ビルド依存パッケージング)）。動作は変わりません。
+- **`--ltx-full-frame`**（2026-12-20）: LTX モデルで、モザイクを検出せずにフレーム全体を復元できるようになりました。指定しなければ動作は変わらず、LTX を使わない構成の出力は変更の前とビット単位で一致しました。保存済みデータもそのまま再開できます（[3.8](#38-ltx-のフレーム全体の復元--ltx-full-frame)）。
 - **GUI のフレーム生成モデルの参照ボタン**: upstream のファイルダイアログの関数を使うようになりました（Linux の KDE では KDE のダイアログが開きます）。
 - **TensorRT エンジン**: 名前は変わらないので、再コンパイルは起きません。
 - **venv**: 入れ替わるのは jasna 自身だけです。VALI フォーク wheel の再ビルドは要りません。

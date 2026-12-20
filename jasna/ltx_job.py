@@ -85,16 +85,23 @@ def ltx_segment_render(
     config = video.config
     total_bytes = torch.cuda.get_device_properties(video.device).total_memory
     encoder_bytes = encoder_vram_bytes(AcceleratorVendor(config.encoder_vendor), metadata, fragment_encoder)
+    frame_h, frame_w = int(metadata.video_height), int(metadata.video_width)
+    budget = segment_decode_budget(total_bytes, encoder_bytes=encoder_bytes)
+    if config.ltx_full_frame:  # +modi
+        from jasna.ltx import full_frame
+
+        full_frame.check_video(video.stereo, frame_h, frame_w, video.device)
+        budget = full_frame.segment_budget(budget, frame_h, frame_w)
     return LtxRender(
         detector=video.detector,
         files=video.files,
-        frame_h=int(metadata.video_height),
-        frame_w=int(metadata.video_width),
+        frame_h=frame_h,
+        frame_w=frame_w,
         stereo=video.stereo,
         batch_size=config.batch_size,
         large_canvas=segment_large_canvas(config.ltx_large_canvas, total_bytes, encoder_bytes=encoder_bytes),
         window_hop=config.ltx_window_hop,
-        budget=segment_decode_budget(total_bytes, encoder_bytes=encoder_bytes),
+        budget=budget,
         speed_key=model_profile_key(video.device, config, SEGMENT_BUDGET),
         device=video.device,
         speed_profile=profile_path(),
@@ -105,6 +112,7 @@ def ltx_segment_render(
         frame_numbers=FrameNumbers.of_video(metadata),
         routing=_ltx_routing(video),
         scene_detection=video.config.scene_detection,
+        full_frame=config.ltx_full_frame,  # +modi
     )
 
 
@@ -285,6 +293,10 @@ class LtxJob:
 
         video = self.video
         config = video.config
+        if config.ltx_full_frame:  # +modi
+            from jasna.ltx import full_frame
+
+            full_frame.check_video(video.stereo, int(metadata.video_height), int(metadata.video_width), video.device)
         try:
             restore_video(
                 frames,
@@ -317,6 +329,7 @@ class LtxJob:
                 runtime=self._runtime,
                 decode_grant=decode_grant,
                 scan_frames=scan_frames,
+                full_frame=config.ltx_full_frame,  # +modi
             )
         except Cancelled:
             log.info("LTX restoration cancelled")

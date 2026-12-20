@@ -39,6 +39,7 @@ import torch
 
 from jasna.accelerator import release_blas_workspaces
 from jasna.gpu_memory import gpu_refused_allocation, log_process_memory, stall_memory
+from jasna.ltx import full_frame as whole_frame  # +modi
 from jasna.ltx import speed
 from jasna.ltx.compose_pass import compose_span
 from jasna.ltx.encode_pass import encode_spans, encoded_frames, encoder_graphs, graph_sharing_window_seconds
@@ -107,9 +108,12 @@ def scan_span(
     frame_numbers: FrameNumbers,
     basicvsrpp_below: float | None,
     scene_detection: bool,
+    full_frame: bool = False,
 ) -> list[list[TrackPlan]]:
     """The track plans of each segment, frame indices counted from the segment's first frame.
-    Each plan is logged, its windows (debug) in ``frame_numbers`` of the whole input."""
+    Each plan is logged, its windows (debug) in ``frame_numbers`` of the whole input.
+    +modi: with ``full_frame`` no detector runs and every scene is one track of the whole frame
+    (``full_frame.plan_scenes``)."""
     regions: list[list[list[Region]]] = [[] for _ in segments]
     cuts: list[set[int]] = [set() for _ in segments]
     input_frames: list[list[int]] = [[] for _ in segments]
@@ -119,12 +123,17 @@ def scan_span(
         if owner is not None:
             if scenes[owner] is not None:
                 cuts[owner].update(len(regions[owner]) + offset for offset in scenes[owner].find_cuts(batch))
-            regions[owner].extend(regions_per_frame(detector(batch, target_hw=(frame_h, frame_w)), frame_h, frame_w))
+            if full_frame:  # +modi: the frames are only counted
+                regions[owner].extend([] for _ in range(len(batch)))
+            else:
+                regions[owner].extend(regions_per_frame(detector(batch, target_hw=(frame_h, frame_w)), frame_h, frame_w))
             input_frames[owner].extend(frame_numbers.frame_number(p) for p in pts)
         bar.update(len(batch))
     plans = []
     for segment_regions, segment_cuts, segment_frames in zip(regions, cuts, input_frames):
-        segment_plans = plan_video(
+        segment_plans = whole_frame.plan_scenes(  # +modi
+            len(segment_regions), segment_cuts, frame_h=frame_h, frame_w=frame_w, window_hop=window_hop
+        ) if full_frame else plan_video(
             segment_regions,
             segment_cuts,
             frame_w=frame_w,
@@ -216,7 +225,8 @@ class LtxRender:
     (``track_max_gap``), the fewest frames a kept track spans, the super resolution of
     windows compose enlarges (``super_res.py``), if any, the VR fisheye/gnomonic
     projector crops are seen through, if any, the input's frame numbers the plan logs and
-    the BasicVSR++ routing of small mosaics, if on."""
+    the BasicVSR++ routing of small mosaics, if on. +modi: ``full_frame`` restores the whole
+    frame of every scene instead of detected mosaics (``full_frame.py``); the detector is unused."""
 
     detector: Callable
     files: LtxModelFiles
@@ -237,6 +247,7 @@ class LtxRender:
     frame_numbers: FrameNumbers
     routing: BasicvsrppRouting | None
     scene_detection: bool
+    full_frame: bool = False
 
 
 @dataclass(frozen=True)
@@ -433,6 +444,7 @@ def _scan_spans(
                     max_gap=render.max_gap, min_duration=render.min_duration, frame_numbers=render.frame_numbers,
                     basicvsrpp_below=render.routing.below if render.routing is not None else None,
                     scene_detection=render.scene_detection,
+                    full_frame=render.full_frame,
                 )
                 check_cancel(cancel)
                 arrays = plans_to_arrays(span_plans)
@@ -596,6 +608,8 @@ def _first_frames(spans: Sequence[LtxSpan], count: int) -> FrameSource:
 
 def _speed_key(render: LtxRender) -> str:
     # +modi: super resolution slows compose, so its runs keep a speed profile of their own.
+    if render.full_frame:  # as do full-frame runs, one per canvas
+        return whole_frame.speed_key(render.speed_key, render.frame_h, render.frame_w)
     if render.super_res is None:
         return render.speed_key
     return render.speed_key + getattr(render.super_res, "profile_tag", "+rtx")
@@ -614,6 +628,8 @@ def restore_spans(
     without estimating it."""
     rates = speed.load_rates(render.speed_profile, _speed_key(render))
     canvases = {512: 1.0, 768: 1.0} if render.large_canvas else {512: 1.0}
+    if render.full_frame:  # +modi: the speed test then restores the first frames whole
+        canvases = {whole_frame.canvas_size(render.frame_h, render.frame_w)[0]: 1.0}
     profiled = speed.pass_estimates(rates, speed.Work(1, 1.0, canvases, 1.0)) is not None
     if not profiled and progress.frames >= SPEED_TEST_MIN_FRAMES:
         profiled = True
@@ -737,11 +753,12 @@ def restore_video(
     runtime: ModelRuntime,
     decode_grant: int,
     scan_frames: FrameSource | None = None,
+    full_frame: bool = False,
 ) -> None:
     """Restore every mosaic of the video ``frames`` yields as one segment. ``large_canvas``
     is ``whole_video_large_canvas``'s decision; the decode tiles follow the free VRAM, at most
     ``decode_grant``, what the job's memory plan gives a window decode.
-    +modi: ``scan_frames`` is ``LtxSpan.scan_frames``."""
+    +modi: ``scan_frames`` is ``LtxSpan.scan_frames``; ``full_frame`` is ``LtxRender.full_frame``."""
     span = LtxSpan(frames, (LtxSegment(*WHOLE_VIDEO_PTS, seed),), open_writer, scan_frames)
     restore_spans(
         [span],
@@ -765,6 +782,7 @@ def restore_video(
             frame_numbers=frame_numbers,
             routing=routing,
             scene_detection=scene_detection,
+            full_frame=full_frame,
         ),
         work_dir=work_dir,
         progress=progress,

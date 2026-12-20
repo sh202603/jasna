@@ -169,6 +169,7 @@ def job_inputs(config: SessionConfig, source: Path, output: Path, metadata, spli
         settings["relayvsr_fast"] = "on"
     else:  # as before the option
         del settings["relayvsr_fast"]
+    full_frame = settings.pop("ltx_full_frame")  # +modi: in ``latents`` when on, as the plans depend on it
     ranges = resolve_restorations(
         splice_plan.segments if splice_plan is not None else (),
         job_restoration(config.restoration_model_name, config.ltx_seed),
@@ -208,6 +209,8 @@ def job_inputs(config: SessionConfig, source: Path, output: Path, metadata, spli
         latents["segment_encode"] = "native_length"
     if (upscaled := _upscale_identity(config)) is not None:  # +modi
         latents["upscaled"] = upscaled
+    if full_frame:  # +modi
+        latents["full_frame"] = True
     inputs = {
         "latents": latents,
         "output": output.name,

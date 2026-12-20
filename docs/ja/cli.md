@@ -64,6 +64,7 @@ $env:TEMP = 'Z:\Temp'
 | `--ltx-seed` | `20260923` | LTX：シードを変えると結果が少し変わります。同じシードなら同じ結果になります。 |
 | `--ltx-trial` / `--no-ltx-trial` | オフ | LTX：モデルやライセンスなしで速度を試します。動画は復元されません。 |
 | `--ltx-auto-split` | `9` | LTX：大きなモザイク（動画の高さのこの割合以上。高さは最大 1080 ピクセルとして計算）を LTX、小さなものを BasicVSR++ で復元します。`0` ですべて LTX で復元します。`--denoise` は小さなモザイクに効きます。[LTX のオプション](models.md#ltx-のオプション)を参照。 *(+modi)* `--secondary-restoration` が `swiftvr-inline`、`swiftvr-distill`、`relayvsr` のときは、指定が無ければ `0` になります。 |
+| `--ltx-full-frame` | オフ | *(+modi)* LTX：モザイクを検出せず、フレーム全体を元の解像度のまま復元します。ぼかしのように、検出器が拾わない加工が画面に掛かった動画向けです。すべての画素が生成した画素に置き換わり、加工の無い部分も描き直されます。確認したのは 16 GB の GPU で 720p までで、それより大きい動画は警告を出して続けます。`--ltx-auto-split` は指定が無ければ `0` になります。`--secondary-restoration`、`--ltx-large-canvas`、`--segments auto`、`--upscale-order before`、VR の動画とは併用できません。CLI のみ。[ltx_kukkiri.md](ltx_kukkiri.md#6-フレーム全体を復元する--ltx-full-frame)。 |
 | `--compile-basicvsrpp` / `--no-compile-basicvsrpp` | オン | BasicVSR++ をお使いの GPU 向けに準備します。約 3 倍速く、VRAM はほとんど増えません。初回は 15～60 分かかります。NVIDIA のみ。詳しくは[調整ガイド](tuning.md)。 |
 | `--max-clip-size` | `90` | 一度に復元するフレーム数。大きいほど安定して速くなりますが、VRAM を多く使います。収まる最大の値を使ってください。 |
 | `--temporal-overlap` | `8` | 隣り合うクリップが共有するフレーム数で、つなぎ目のちらつきを隠します。`8`～`20` が目安で、`--max-clip-size` の半分未満にしてください。BasicVSR++ のみ。 |

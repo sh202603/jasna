@@ -43,6 +43,11 @@ class CropFrame:
         return self.resize_hw[0] + self.pad[0] + self.pad[1]
 
     @property
+    def canvas_hw(self) -> tuple[int, int]:
+        """+modi: the canvas as ``(height, width)``; a full frame's is a rectangle (``full_frame.py``)."""
+        return self.canvas, self.resize_hw[1] + self.pad[2] + self.pad[3]
+
+    @property
     def side(self) -> int:
         x1, y1, x2, y2 = self.crop_box
         return max(x2 - x1, y2 - y1)

@@ -155,7 +155,13 @@ class Pipeline:
         self._checkpoint_output = checkpoint_output(input_video, output_video)
         self.device = session.device
         self._encoder_vendor = AcceleratorVendor(config.encoder_vendor)
-        self.detection_model = session.detection_model_for(config)
+        from jasna.ltx.full_frame import restores_without_detector  # +modi
+
+        if restores_without_detector(config, segments):  # +modi: --ltx-full-frame detects nothing
+            session.release_detection_model()
+            self.detection_model = None
+        else:
+            self.detection_model = session.detection_model_for(config)
         self.restoration_pipeline = session.restoration_pipeline
         self.ltx_files = session.ltx_files
         # +modi: or the temporal restorer of its windows (``jasna/ltx/window_restorer.py``).

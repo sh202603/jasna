@@ -192,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PERCENT",
         help=CLI_HELP["ltx_auto_split"],
     )
+    cli_modi.add_restoration_arguments(restoration)  # +modi
     restoration.add_argument(
         "--compile-basicvsrpp",
         default=True,

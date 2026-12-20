@@ -314,6 +314,51 @@ the weights the script quantizes); the outputs of the two INT8 files differ by 4
 The output's settings tag names the source either way, for example
 `"weights_source":"LTX-2.5 ltx-2.5-22b-distilled-transformer-bf16.safetensors + kukkiri kiyo-ltx-v1-lora.safetensors (bf16 + LoRA -> NVFP4)"`.
 
+## 6. Restoring the whole frame (`--ltx-full-frame`)
+
+The ordinary LTX path restores only the mosaics the detector finds.
+With `--ltx-full-frame` nothing is detected: every scene's whole frame goes to LTX at its own resolution, and every pixel is replaced by LTX's output.
+The option is for videos with a treatment the detector does not find, such as a blur. It exists in the CLI only.
+The idea is the one of kukkiri's `--full-frame`, but the window length, the way windows are joined and the seed are jasna's, so the output does not match kukkiri's pixel for pixel.
+
+```bash
+.venv/bin/python -m jasna --input in.mp4 --output out.mp4 \
+    --restoration-model-name ltx --restoration-model-path model_weights/ltx-kukkiri --ltx-full-frame
+```
+
+Windows:
+
+```powershell
+.venv\Scripts\python -m jasna --input in.mp4 --output out.mp4 `
+    --restoration-model-name ltx --restoration-model-path model_weights\ltx-kukkiri --ltx-full-frame
+```
+
+- **Every pixel is replaced by a generated one.** The untreated parts (faces, the background) are redrawn as well. The output is generated content, not the original content brought back.
+- **Frame size**: the frame is not scaled. It is padded on the bottom and right to an LTX canvas: 1280x720 becomes 1280x736, 960x720 becomes 1024x736 and 640x480 becomes 768x480. The padding is cut off again, so the output has the resolution of the input.
+- **Checked up to 720p** (on a 16 GB GPU). A larger video gets a warning and the job goes on; it stops with an out of memory error if the GPU cannot hold it. 1920x1080 was not run. By estimate, one window's decode alone takes about 20 GB of VRAM.
+- **Scene cuts**: every scene is one track. No window crosses a cut, so no frame of the scene before is mixed in.
+- **Videos above 30 fps**: as in the ordinary LTX path, a 59.94 fps video is thinned to 29.97 fps by default (the output is 29.97 fps as well).
+- **Cannot be combined with**: a restoration model other than LTX, `--secondary-restoration`, `--ltx-large-canvas`, `--segments auto`, `--upscale-order before`, a VR video (two views side by side). Each stops with an error. `--segments` with ranges works.
+- **`--ltx-auto-split`**: becomes `0` unless you pass it. A value above `0` is an error.
+- **No detector.** A job that is LTX only does not load the detector, and the detection settings such as `--min-detection-duration` have no effect.
+- **Speed test**: the first time jasna processes a long video (2090 frames or more), it runs an LTX speed test first. Whole-frame restoration keeps a record of its own per canvas size, so the test runs once for that size even when the ordinary runs have a record (26 seconds at 960x720). The record of the ordinary runs is not changed.
+- **`--upscale` (after the restoration), `--frame-generation`, `--ltx-fast`, the diffusion VAE and `--ltx-trial`** are not refused together with it, but were not run.
+
+**Time and VRAM** (Linux, RTX 5080 16 GB, INT8 `kiyo-ltx-v1.2`, 2026-12-20):
+
+| Input | Canvas | Frames (windows) | Whole job | Encode (s / window) | Denoise (s / window-step) | Decode (s / window) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1280x720, 30 fps | 1280x736 | 663 (7) | 95 to 99 s | 1.78 | 4.33 | 2.66 |
+| 1280x720, 30 fps | 1280x736 | 1296 (13) | 175 s | 1.78 | 4.35 | 2.63 |
+| 1280x720, 59.94 fps (1529 frames thinned to 765) | 1280x736 | 765 (8) | 106 s | 1.77 | 4.31 | 2.62 |
+| 960x720, 30 fps, 10 scene cuts | 1024x736 | 2869 (34) | 315 s (with the 26 s speed test) | 1.41 | 3.13 | 2.09 |
+| 640x480, 24 fps | 768x480 | 359 (4) | 24 s | 0.69 | 1.20 | 1.04 |
+
+Denoise on the 512 px canvas takes 0.82 s per window-step, so a whole 1280x720 frame takes about 5 times as long per window.
+The whole card's peak VRAM (the value in jasna's log) was 13.8 to 15.5 GB, close to the card's total (15.5 GB).
+38 to 41 of the 48 blocks were resident.
+There was no out of memory error and no retried allocation.
+
 ## What the conversion does
 
 kukkiri's transformer has the tensors of jasna's LTX model files (48 blocks and the top layers).
@@ -344,6 +389,7 @@ The three runtime changes leave the behaviour with upstream's model files as it 
 
 ## Status
 
+- **Whole-frame restoration (`--ltx-full-frame`)** (Linux, RTX 5080, 2026-12-20, v0.13.2 base, `kiyo-ltx-v1.2`): six clips at 480p and 720p (24 to 59.94 fps, 359 to 2869 frames) ran to the end with the expected frame counts. Time and VRAM are in the table of [section 6](#6-restoring-the-whole-frame---ltx-full-frame). `--segments` with ranges (one range and two ranges) ran to the end as well. The user compared nine outputs of the prototype that came before the product code with the outputs of kukkiri itself (Windows, `kiyo-ltx-v1.1`, `--full-frame`) by eye, and found them on the same level. The product code makes the same plan as the prototype, and in a pair of runs of one clip made one after the other every frame of the output matched bit for bit (the other pairs differed by a mean luma PSNR of 43.8 to 49.9 dB, the level at which repeated runs of the same code differ). With `kiyo-ltx-v1.1`, the prototype's outputs of two clips showed differences from kukkiri's own outputs by eye; the reason is still being looked into. Without the option, the outputs of three configurations that do not use LTX matched the ones from before the change bit for bit. It was not run on Windows.
 - **Linux** (RTX 5080, 2026-12-17, v0.13.1 base, `kiyo-ltx-v1.2`): the conversion took 19 s with an error of 0.0143 for INT8 and 12 s with 0.0998 for NVFP4. The two clips and seven configurations of the v1.1 entry below completed with the input's frame count. Denoising (0.82 s per window-step at 512 px, 2.27 s at 768 px, 0.59 s with `--ltx-fast`) and decoding (0.74 s and 1.67 s per window) took as long as with v1.1. The peak VRAM of the whole card, as jasna logs it, was 13.7 to 14.2 GB for INT8 and 10.7 GB with `--ltx-fast`. Against v1.1's outputs the luma PSNR was 42.5 to 45.8 dB (two runs of v1.1 differ by 46.7 and 50.2 dB). The output's settings tag carries v1.2's `weights_source`.
 - **v1.2 against v1.1** (Linux, RTX 5080, 2026-12-17): nine clips from 480p to 4K (20 to 34 s, 512 px, `--ltx-auto-split 0`) ran with both, and the restored areas were compared in numbers. These show how large the difference is and do not rank the picture quality. With v1.1 as 100, v1.2 gave 98 to 106 for texture, 98 to 112 for edge strength and 99 to 106 for flicker; another seed with v1.1 gave 100 to 102, 100 to 103 and 100 to 102. A user compared the nine outputs side by side without knowing which model was which (the two 59.94 fps clips at the default 29.97 fps) and found seven on a par; two showed a difference in the drawing of details or in how the texture changes over time. Each was seen with one seed only, so the difference between the models and the variation between seeds were not told apart.
 - **Windows** (RTX 5060 Ti, 2026-12-17, v0.13.1 base, `kiyo-ltx-v1.2`): the conversion took 48 s with an error of 0.0144 for INT8 and 35 s with 0.1021 for NVFP4. The two clips and six configurations of the Windows entry of v1.1 (512 px, `--secondary-restoration relayvsr` and `--ltx-fast` on 480p; 512 px, 768 px (`--ltx-large-canvas`) and `--secondary-restoration rtx-super-res` on 1080p) completed with the input's frame count. Denoising (1.87 to 1.89 s per window-step at 512 px, 5.30 s at 768 px, 1.48 s with `--ltx-fast`) and decoding (1.80 to 1.86 s per window, 3.98 s at 768 px) took as long as with v1.1. The peak VRAM of the whole card was 10.6 to 14.4 GB. Against v1.1's outputs the luma PSNR was 42.4 to 45.7 dB. The output's settings tag carries v1.2's `weights_source`. By the user's eye the outputs are fine and on a par with the Linux ones (not ranked against v1.1).

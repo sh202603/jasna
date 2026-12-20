@@ -157,10 +157,11 @@ class _WindowBuffers:
         log_memory_decision("encode windows", "using RAM, GPU low", **reading.figures(),
                             headroom=OFFLOADER_HEADROOM.bytes, spare=spare)
 
-    def take(self, frames: int, canvas: int) -> torch.Tensor:
+    def take(self, frames: int, canvas: int, width: int | None = None) -> torch.Tensor:
+        """+modi: ``width`` when the canvas is not a square (a full frame's, ``full_frame.py``)."""
         if self._on_gpu:
             self._leave_the_gpu_when_low()
-        shape = (3, frames, canvas, canvas)
+        shape = (3, frames, canvas, canvas if width is None else width)
         free = self._free.setdefault(shape, [])
         if free:
             return free.pop()
@@ -360,7 +361,9 @@ class _SegmentEncoder:
         while self._upcoming is not None and self._upcoming.start == self._frame_idx:
             window = self._upcoming
             frames = window.frames if window.index in self._basicvsrpp else self._encoded_frames[(window.canvas, window.frames)]
-            self._active[window.index] = (window, self._buffers.take(frames, window.canvas))
+            height, width = window.crops[0].canvas_hw
+            rectangle = () if width == height else (width,)  # +modi: a full frame's canvas is a rectangle
+            self._active[window.index] = (window, self._buffers.take(frames, window.canvas, *rectangle))
             self._upcoming = next(self._pending, None)
         for index, (window, window_pixels) in list(self._active.items()):
             position = self._frame_idx - window.start

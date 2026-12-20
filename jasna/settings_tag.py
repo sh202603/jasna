@@ -161,6 +161,8 @@ def job_settings(
             ltx["super_res"] = _rtx_settings(config)
         if config.ltx_trial:
             ltx["trial"] = True
+        if config.ltx_full_frame:  # +modi
+            ltx["full_frame"] = True
         if config.ltx_auto_split_percent is not None:
             ltx["basicvsrpp_below"] = {
                 "percent": config.ltx_auto_split_percent,

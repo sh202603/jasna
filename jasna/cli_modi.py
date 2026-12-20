@@ -50,6 +50,18 @@ DETECTION_MODEL_PATH_HELP = (
     "CWD, then next to the jasna package."
 )
 
+LTX_FULL_FRAME_HELP = (
+    "With an LTX model: restore the whole frame of every scene instead of the mosaics a detector finds "
+    "(no detector runs), for videos whose blur the detector does not find, such as a Gaussian blur. "
+    "Every pixel of the output is drawn by the model. The frame is restored at its own resolution, so "
+    "it is far slower and needs far more VRAM than restoring detected mosaics: 1280x720 was checked on "
+    "a 16 GB GPU, which it nearly fills; a larger frame logs a warning and may run out of GPU memory. "
+    "Checked with the kiyo-ltx weights. Small mosaics are not routed to BasicVSR++ (as with "
+    "--ltx-auto-split 0). Not with --secondary-restoration, --ltx-large-canvas, --segments auto, "
+    "--upscale-order before or stereo VR; --segments with ranges restores those ranges whole "
+    "(default: off)"
+)
+
 RTX_DEBLUR_HELP = (
     "RTX Super Res deblur level, none to disable (default: none; low in an LTX job with "
     "--secondary-restoration rtx-super-res, where the deblur pass is what sharpens the LTX windows)"
@@ -59,6 +71,15 @@ RTX_DEBLUR_HELP = (
 # ---------------------------------------------------------------------------
 # Parser
 # ---------------------------------------------------------------------------
+
+
+def add_restoration_arguments(restoration) -> None:
+    restoration.add_argument(
+        "--ltx-full-frame",
+        default=False,
+        action="store_true",
+        help=LTX_FULL_FRAME_HELP,
+    )
 
 
 def add_rtx_arguments(rtx) -> None:
@@ -286,6 +307,7 @@ def session_config_fields(args: argparse.Namespace, restoration_models: dict) ->
         upscale_swiftvr_tile=float(args.upscale_swiftvr_tile),
         upscale_swiftvr_window=int(args.upscale_swiftvr_window),
         upscale_order=str(getattr(args, "upscale_order", "after")),
+        ltx_full_frame=bool(getattr(args, "ltx_full_frame", False)),
     )
 
 
@@ -324,11 +346,17 @@ def default_ltx_auto_split(args: argparse.Namespace, restoration_models: dict) -
     from jasna.session_config import LTX_WINDOW_RESTORERS
 
     secondary = str(args.secondary_restoration).lower()
-    if restoration_models[args.restoration_model_name][0] != "ltx" or secondary not in LTX_WINDOW_RESTORERS:
+    full_frame = bool(getattr(args, "ltx_full_frame", False))
+    if restoration_models[args.restoration_model_name][0] != "ltx":
+        return
+    if secondary not in LTX_WINDOW_RESTORERS and not full_frame:
         return
     if _explicit("--ltx-auto-split") or args.ltx_auto_split == 0:
         return
     args.ltx_auto_split = 0
+    if full_frame:
+        # The whole frame is one LTX track: there is no small mosaic to route, so nothing to note.
+        return
     print(
         f"Note: --secondary-restoration {secondary} redraws LTX windows, so small mosaics are not routed to "
         "BasicVSR++ in this job (as with --ltx-auto-split 0).",
@@ -434,10 +462,34 @@ def _check_worker_upscale(args: argparse.Namespace, secondary_name: str) -> None
             require_fast(repo)
 
 
+def _check_full_frame(args: argparse.Namespace, secondary_name: str, restoration_backend: str) -> None:
+    """``--ltx-full-frame``: an LTX model restores every scene's whole frame. Nothing is detected, so
+    nothing that reads detected mosaics goes with it; the redraws and upscales of LTX windows count on
+    the square canvases."""
+    option = "--ltx-full-frame"
+    if restoration_backend != "ltx":
+        raise ValueError(f"{option} needs an LTX model (--restoration-model-name ltx)")
+    if args.ltx_auto_split != 0:
+        raise ValueError(
+            f"{option} cannot be combined with --ltx-auto-split {args.ltx_auto_split:g} "
+            "(leave --ltx-auto-split out, or pass 0)"
+        )
+    if secondary_name != "none":
+        raise ValueError(f"{option} cannot be combined with --secondary-restoration {secondary_name}")
+    if bool(args.ltx_large_canvas):
+        raise ValueError(f"{option} restores the frame at its own resolution; --ltx-large-canvas does not apply")
+    if str(args.segments).strip() == "auto":
+        raise ValueError(f"{option} cannot be combined with --segments auto (no detector finds the scenes)")
+    if str(getattr(args, "upscale_order", "after")) == "before":
+        raise ValueError(f"{option} cannot be combined with --upscale-order before")
+
+
 def check_job_options(args: argparse.Namespace, *, restoration_backend: str) -> None:
     """The fork's checks that run after the system checks and before the session is built."""
     secondary_name = str(args.secondary_restoration).lower()
     _check_worker_upscale(args, secondary_name)
+    if bool(getattr(args, "ltx_full_frame", False)):
+        _check_full_frame(args, secondary_name, restoration_backend)
     if str(getattr(args, "upscale_order", "after")) == "before":
         if str(args.upscale).lower() != "relayvsr":
             raise ValueError("--upscale-order before needs --upscale relayvsr")
