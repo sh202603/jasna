@@ -181,7 +181,7 @@ Jasna 是免费的。你的支持用于训练新模型，主要是租用 GPU。�
 - [在 Linux 上构建](docs/en/building_linux.md)、[在 Windows 上构建](docs/en/building_windows.md)、
   [Windows 打包版本](docs/en/frozen_build.md)：从源码安装与打包。
 - [用于 Windows 构建指南的代理技能](scripts/agent_skills/README.md)：让 AI 编码代理按步骤执行
-  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。面向 `0.13.0+modi` 的版本，全新安装和更新均已在 Windows 上实际运行并确认（2026-12-06）；对于 `0.13.1+modi`，已在 Windows 上运行指南的更新步骤（2026-12-14），并在 PowerShell 5.1 和 7 下运行了 `preflight.ps1`，但尚未按技能完整执行。针对 `0.13.2+modi` 修订的版本（更新改为 `git pull`）尚未在 Windows 上运行。
+  Windows 构建指南的技能示例（英文版和日文版），可用于全新安装，也可用于更新。面向 `0.13.0+modi` 的版本，全新安装和更新均已在 Windows 上实际运行并确认（2026-12-06）；对于 `0.13.1+modi`，已在 Windows 上运行指南的更新步骤（2026-12-14），并在 PowerShell 5.1 和 7 下运行了 `preflight.ps1`，但尚未按技能完整执行。对于 `0.13.2+modi`，同样已在 Windows 上运行指南的更新步骤（2026-12-20），但尚未按技能完整执行。
 
 ## 许可证
 

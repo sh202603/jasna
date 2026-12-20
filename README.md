@@ -191,8 +191,9 @@ Using a License code means you accept the
   setup and an update were run with their `0.13.0+modi` version on Windows
   (2026-12-06). For `0.13.1+modi`, the update of the guide was run on Windows
   (2026-12-14) and `preflight.ps1` under PowerShell 5.1 and 7, but the skills
-  were not followed end to end. The version revised for `0.13.2+modi` (the
-  update became a `git pull`) has not been run on Windows.
+  were not followed end to end. The same goes for
+  `0.13.2+modi`: the update of the guide was run on Windows (2026-12-20), the
+  skills were not followed end to end.
 
 ## Licensing
 

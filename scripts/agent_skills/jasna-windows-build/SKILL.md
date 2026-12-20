@@ -268,8 +268,8 @@ stay where they are.
 This update is a light one: nothing is built again, and no feature or option
 was removed. The code is updated with a fast-forward `git pull`. The steps and
 commands are in Sections 9.1 to 9.5 of the guide; this part only lists what an
-agent has to watch. The update section of `0.13.2+modi` has not been run on
-Windows yet.
+agent has to watch. The update section of `0.13.2+modi` was run on
+Windows (2026-12-20), but not by following this skill.
 
 **Ask these together before you start.**
 

@@ -414,6 +414,29 @@ the second run did the upscale again from the start (35.5 s). The third run prin
 `Reusing the upscaled video saved for this job (890 frames)`, skipped the upscale, wrote 890
 frames and removed the saved work.
 
+### `before` measured on Windows
+
+Windows 11, RTX 5060 Ti 16 GB, driver 621.40, 2026-12-20 (`0.13.2+modi`). LTX is kukkiri's
+`kiyo-ltx-v1` (512 px canvas), with the default output and worker settings. Each row is a single
+run, and the whole-GPU peak includes the desktop.
+
+| Clip and output | Order | Wall clock | of which upscale | of which LTX | Whole-GPU peak | K/V cache | Intermediate file |
+|---|---|---|---|---|---|---|---|
+| 720x480, 890 frames, to 1620x1080 | `after` | 158 s | | | 13.1 GiB | GPU | |
+| the same | `before` | 159 s | 72.9 s | 80.5 s | 12.8 GiB | GPU | 51 MB |
+| 1920x1080, 899 frames with audio, to 2560x1440 | `before` | 480 s | 379.7 s | 94.7 s | 13.5 GiB | host memory | 84 MB |
+
+Alternating `before` with `0.13.1+modi`, two runs each, gave means of 159.3 s (`0.13.1+modi`) and
+159.5 s (`0.13.2+modi`).
+
+For the upscale to 1440p the K/V cache (11.2 GiB) and its headroom (3.5 GiB) did not fit into the
+free memory (12.9 GiB as NVML reports it) beside what jasna itself reserves (3.3 GiB), so the cache
+went to host memory, as it did on Linux with the same configuration.
+
+The number of frames, the number of audio packets (1,454) and the offset between audio and video
+equal the input's. Resuming after an interruption during the upscale and during LTX worked as on
+Linux. The user looked at the three outputs and found no problem.
+
 ### The intermediate file
 
 - **Format.** HEVC (`cq=16` with NVENC). Its bitrate ceiling does not follow the bitrate of the
@@ -448,9 +471,9 @@ frames and removed the saved work.
 - The margin by which a detected outline is widened is a fixed number of pixels (20 px), so it is
   relatively narrower on upscaled frames. On the bicubic videos the area of the outlines was 0.78
   to 0.92 times that of the source video.
-- Not measured: Windows, VR, upscaling to 2160p, the 768 px canvas, the `--ltx-auto-split` route
-  that sends small mosaics to BasicVSR++, the official LTX weights, the intermediate file with
-  encoders other than NVENC.
+- Not measured: VR, upscaling to 2160p, the 768 px canvas, the `--ltx-auto-split` route that sends
+  small mosaics to BasicVSR++, the official LTX weights, the intermediate file with encoders other
+  than NVENC.
 
 ## Beside the restoration
 

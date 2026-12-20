@@ -64,7 +64,9 @@ of the guide), not of the skills.
 
 These skills match the guide of `0.13.2+modi` (what changed from the previous one: the update from
 `0.13.1+modi` is a fast-forward `git pull`, and the update from `0.13.0+modi` moved to Section 9.6
-of the guide). This version has not been run on Windows. For `0.13.1+modi` (where the mmengine
+of the guide). The update of Section 9 of that guide was run on Windows without the skills
+(2026-12-20, Windows 11, RTX 5060 Ti); the skills were not followed end to end, and `preflight.ps1`, of which
+only the version in a comment changed, was not run again. For `0.13.1+modi` (where the mmengine
 patch step and the GNU patch check of `preflight.ps1` went away, and the update section came to be
 read for removed features and for changed commands) the skills were not followed end to end on
 Windows either; the update of Section 9 of that guide was run by hand (2026-12-14, Windows 11,

@@ -274,7 +274,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <skill>\scripts\build_vali.p
 このベースの更新は軽い。作り直すものは無く、外された機能やオプションも無い。
 コードは fast-forward の `git pull` で更新する。手順とコマンドはガイドの
 9.1〜9.5 節にあり、ここにはエージェントとして気を付ける点だけを書く。
-`0.13.2+modi` の更新の節は、Windows ではまだ実行していない。
+`0.13.2+modi` の更新の節は、Windows で実行して確認した（2026-12-20）。
+ただし、このスキルに沿った実行ではない。
 
 **始める前に、まとめて尋ねること。**
 
