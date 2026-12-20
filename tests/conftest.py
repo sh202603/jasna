@@ -423,8 +423,10 @@ def fake_job_pipelines(monkeypatch, tmp_path, stub_processor_gpu, user_config_di
     from jasna.session_factory import ImageSession
 
     monkeypatch.chdir(tmp_path)
+    # +modi: the resolver falls back to the checkout's model_weights when the CWD has none, and the touch
+    # below would then reach the user's real weights.
+    (tmp_path / "model_weights").mkdir(exist_ok=True)
     weights = detection_model_weights_path(DEFAULT_DETECTION_MODEL_NAME)
-    weights.parent.mkdir(parents=True, exist_ok=True)
     weights.touch()
     pipelines = FakeJobPipelines()
     monkeypatch.setattr("jasna.gui.processor.build_job_pipeline", pipelines.build)
