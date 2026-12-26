@@ -870,8 +870,8 @@ How it behaves:
   worker can fail while it loads the models (a kernel that does not compile, for example). With
   `auto` it warns and loads again with the weights of `--relayvsr-wan-weights`; with `on` this is
   an error. A failure in the middle of a video is not retried: the job fails.
-- **GPU.** Unlike FP8, the INT8 kernels do not ask for a GPU generation. They have only been run
-  on an RTX 5080.
+- **GPU.** Unlike FP8, the INT8 kernels do not ask for a GPU generation. They have been run on an
+  RTX 5080 (Linux) and an RTX 5060 Ti (Windows).
 - **VRAM and host memory.** Weight streaming locks 4.05 GiB of host memory with INT8 too, the same
   as with `fp8`. The K/V cache stays BF16, so `--relayvsr-kv-cache` and
   `--relayvsr-kv-cache-dtype` work as before.
@@ -937,12 +937,63 @@ Redrawing the LTX windows (`--secondary-restoration relayvsr`, 640×480 output):
   2x and 4x with `before` and with `after`, and for the window redraw) and found no problem
   (2026-12-26).
 
-Not measured:
+### `--relayvsr-fast` measured on Windows
 
-- Windows, and GPUs other than the RTX 5080. The default `auto` turns the settings on there too.
-- Beside a BasicVSR++ primary, 768 px windows, 1080p input.
-- With `--relayvsr-wan-weights bf16`, `--relayvsr-kv-cache-dtype int8` or
-  `--relayvsr-wan-offload off`.
+Windows 11, RTX 5060 Ti 16 GB, driver 621.47, 64 GB of host memory, 2026-12-26, `0.13.2+modi`
+(`77c067b4`), RelayVSR fork `a2e5896`. The INT8 kernels compile with `triton-windows` (3.6.0), and
+with the default `auto` the worker ran with the INT8 settings. The input and the LTX settings are
+those of the Linux measurement above (the weights are
+`ltx-restore-alpha2-distill2-int8.safetensors`). Unlike the Linux tables, "off" is the same
+`a2e5896` with `--relayvsr-fast off` and "auto" is a run without the option. Each case ran once.
+
+| Case | Off: stage with the upscale, whole job | Auto: stage with the upscale, whole job | Stage time ratio | Whole job ratio |
+|---|---|---|---|---|
+| 1280×960 (2x), `before` | 719.4 s (16.4 fps), 1446.9 s | 398.7 s (30.0 fps), 1120.1 s | 0.55 | 0.77 |
+| 1280×960 (2x), `after` | 893.5 s (13.2 fps), 1418.1 s | 579.2 s (20.4 fps), 1097.5 s | 0.65 | 0.77 |
+| 2560×1920 (4x), `before` | 2614.3 s (4.5 fps), 3408.4 s | 968.8 s (12.2 fps), 1780.5 s | 0.37 | 0.52 |
+| Window redraw (640×480) | 837.6 s, 1432.3 s | 624.7 s, 1161.9 s | 0.75 | 0.81 |
+
+- **Against Linux.** Under the same conditions (`a2e5896` with `off`, and the INT8 settings) the
+  stage time ratios on Linux were 0.47 for 2x with `before` and 0.58 with `after`. The ratios of
+  the RTX 5060 Ti on Windows are higher.
+- **Whole job of the window redraw.** The 1432.3 seconds of "off" include a speed test of about
+  77 seconds at the start. LTX as a whole took 1347.0 and 1151.2 seconds, a ratio of 0.85.
+- **The other LTX stages do not change.** With `before`, LTX as a whole took 721.3 and 714.5
+  seconds at 2x, and 787.6 and 803.7 seconds at 4x.
+- **VRAM.** The peak of the whole GPU was 14.2 to 15.3 GiB with "off" and 14.2 to 14.9 GiB with
+  "auto". These are the maxima of `nvidia-smi` polled every 0.5 seconds and include the desktop
+  (0.4 to 2.0 GiB at the start). No case was slower with "auto" than with "off".
+- **Place of the K/V cache.** The GPU in all eight runs, 4x included, where the desktop held 0.6
+  to 0.7 GiB at the start. For 720×480 at 4x with a desktop of 1.6 GiB (the 30-second clip below)
+  it was host memory.
+- **The outputs are complete.** Every output has 11,641 frames and 12,137 audio packets, like the
+  input.
+- **Combinations on a 30-second clip.** With 890 frames of 720×480, each of these ran once to the
+  end with the INT8 settings: beside a BasicVSR++ primary (1440×960; the worker ran at 13.0 fps
+  with "off" and 23.3 fps with "auto", and the peak of the whole GPU was 7.1 GiB with both), 4x
+  with `before`, `--relayvsr-wan-weights bf16`, `--relayvsr-kv-cache-dtype int8` and
+  `--relayvsr-wan-offload off`. With `bf16` given the Wan weights were still INT8. Without weight
+  streaming the peak of the whole GPU was 15.5 GiB (14.0 GiB with it).
+- **An older checkout.** Pointed at a checkout at `3decc41`, `auto` logged the reason and ran to
+  the end with `fp8`, and `on` stopped with an error before any model was loaded.
+- **RelayVSR alone.** Upscaling the bundled `assets\demo\input.mp4` (624×360, 1000 frames) to 2x
+  with `relayvsr --fast` took 116 seconds the first time and 78 seconds the second (wall clock of
+  the whole process).
+- **By eye.** The user compared six outputs of the 30-second clip ("off" and "auto" at 2x, "auto"
+  at 4x, "off" and "auto" for the window redraw, and "auto" beside a BasicVSR++ primary) and found
+  no problem (2026-12-27).
+
+### `--relayvsr-fast`: not measured
+
+- GPUs other than the RTX 5080 and the RTX 5060 Ti. The default `auto` turns the settings on with
+  any GPU.
+- 768 px windows, 1080p input.
+- A worker that really cannot load with the INT8 settings (the tests cover it with a stand-in),
+  and interrupting a job with `--upscale-order before` and resuming it with another
+  `--relayvsr-fast` (tests only).
+- Beside a BasicVSR++ primary, and with `--relayvsr-wan-weights bf16`,
+  `--relayvsr-kv-cache-dtype int8` or `--relayvsr-wan-offload off`, the settings ran only once
+  each, on the 30-second clip on Windows.
 
 ## Behavior and limits
 

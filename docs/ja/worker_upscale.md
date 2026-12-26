@@ -626,7 +626,7 @@ worker は RelayVSR の `refvsr_inference.cli.FAST` をそのまま読むので�
 
 - **重みの優先順**：有効なとき、Wan の重みは INT8 になり、`--relayvsr-wan-weights` は使われない。使えないときは `--relayvsr-wan-weights`（既定 `fp8`）の重みになり、`fp8` が使えない GPU ではこれまでどおり `bf16` になる。
 - **worker が組めなかったとき**：checkout が対応していても、worker がモデルを読み込む段階で失敗することがある（カーネルがコンパイルできない、など）。`auto` では警告を出して `--relayvsr-wan-weights` の重みで読み直し、`on` ではエラーにする。動画の途中で失敗した場合は読み直さず、そのジョブのエラーになる。
-- **GPU の条件**：FP8 と違い、INT8 のカーネルに GPU の世代の条件は無い。ただし RTX 5080 以外では動かしていない。
+- **GPU の条件**：FP8 と違い、INT8 のカーネルに GPU の世代の条件は無い。動かしたのは RTX 5080（Linux）と RTX 5060 Ti（Windows）である。
 - **VRAM とホストメモリ**：先読みで固定するホストメモリは INT8 でも 4.05 GiB で、`fp8` と同じだった。K/V キャッシュは BF16 のままなので、`--relayvsr-kv-cache` と `--relayvsr-kv-cache-dtype` の働きは変わらない。
 - **保存済みデータ**：`--upscale-order before` では、この設定が効くかどうかが変わると、保存済みデータと合わなくなる（破棄するかを尋ねる）。`auto` は checkout に照らした結果で比べるので、中断の後で checkout を `a2e5896` 以降に更新した場合も同じ扱いになる。`--relayvsr-fast off` を付ければ、更新の前の保存済みデータをそのまま使える。
 - **設定タグ**：`--upscale relayvsr` の出力の設定タグには、指定した値（`auto`）でなく、実際に使ったかどうかを `fast` として書く。
@@ -667,11 +667,38 @@ LTX の window の描き直し（`--secondary-restoration relayvsr`、出力は 
 - **画質の指標**：jasna を通した出力では測っていない。RelayVSR の README は、720×480 の 450 フレーム 1 本を正解と比べた値として、2 倍で PSNR 31.96 dB、VMAF 80.2（既定の設定は 31.96 dB、79.7）、4 倍で 33.23 dB、77.2（既定の設定は 33.38 dB、78.0）を挙げている。
 - **目視**：利用者が、上の 2 つの表の出力 10 本（2 倍と 4 倍の `before` と `after`、window の描き直しの、変更前と fast）を見比べ、問題は無いと判断した（2026-12-26）。
 
-測っていないものは次のとおりである。
+### `--relayvsr-fast` の Windows での実測
 
-- Windows と、RTX 5080 以外の GPU。既定の `auto` はどちらでも有効になる。
-- BasicVSR++ 一次との同居、768 px の window、1080p の入力。
-- `--relayvsr-wan-weights bf16`、`--relayvsr-kv-cache-dtype int8`、`--relayvsr-wan-offload off` との組み合わせ。
+Windows 11、RTX 5060 Ti 16 GB、ドライバ 621.47、ホストメモリ 64 GB、2026-12-26、`0.13.2+modi`（`77c067b4`）、RelayVSR fork `a2e5896`。
+INT8 のカーネルは `triton-windows`（3.6.0）でコンパイルでき、既定の `auto` で worker は INT8 の設定で動いた。
+入力と LTX の設定は上の Linux の実測と同じである（重みは `ltx-restore-alpha2-distill2-int8.safetensors`）。
+Linux の表と違い、`off` は同じ `a2e5896` に `--relayvsr-fast off` を付けた実行、`auto` は指定なしの実行である。
+各ケースを 1 回ずつ測った。
+
+| ケース | `off`：拡大を含む段、全体 | `auto`：拡大を含む段、全体 | 段の時間の比 | 全体の比 |
+|---|---|---|---|---|
+| 1280×960（2 倍）、`before` | 719.4 秒（16.4 fps）、1446.9 秒 | 398.7 秒（30.0 fps）、1120.1 秒 | 0.55 | 0.77 |
+| 1280×960（2 倍）、`after` | 893.5 秒（13.2 fps）、1418.1 秒 | 579.2 秒（20.4 fps）、1097.5 秒 | 0.65 | 0.77 |
+| 2560×1920（4 倍）、`before` | 2614.3 秒（4.5 fps）、3408.4 秒 | 968.8 秒（12.2 fps）、1780.5 秒 | 0.37 | 0.52 |
+| window の描き直し（640×480） | 837.6 秒、1432.3 秒 | 624.7 秒、1161.9 秒 | 0.75 | 0.81 |
+
+- **Linux との比較**：同じ条件（`a2e5896` の `off` と INT8 の設定）の Linux の段の時間の比は、2 倍の `before` が 0.47、`after` が 0.58 だった。Windows の RTX 5060 Ti の比はそれより大きい。
+- **window の描き直しの全体**：`off` の 1432.3 秒には、冒頭の speed test の約 77 秒が入っている。LTX 全体は 1347.0 秒と 1151.2 秒で、比は 0.85 である。
+- **LTX のほかの段は変わらない**：`before` の LTX 全体は、2 倍で 721.3 秒と 714.5 秒、4 倍で 787.6 秒と 803.7 秒だった。
+- **VRAM**：GPU 全体のピークは `off` で 14.2〜15.3 GiB、`auto` で 14.2〜14.9 GiB だった。`nvidia-smi` の 0.5 秒ポーリングの最大値で、デスクトップの常駐（開始時 0.4〜2.0 GiB）を含む。`auto` が `off` より遅くなったケースは無い。
+- **K/V キャッシュの置き場所**：8 本とも GPU だった。4 倍も GPU で、開始時の常駐は 0.6〜0.7 GiB だった。常駐が 1.6 GiB だった 720×480 の 4 倍（下の 30 秒の素材）ではホストメモリになった。
+- **出力の整合**：どの出力も 11,641 フレーム、音声 12,137 パケットで、入力と一致した。
+- **30 秒の素材での組み合わせ**：720×480 の 890 フレームで、BasicVSR++ 一次との同居（1440×960、worker は `off` が 13.0 fps、`auto` が 23.3 fps、GPU 全体のピークはどちらも 7.1 GiB）、4 倍の `before`、`--relayvsr-wan-weights bf16`、`--relayvsr-kv-cache-dtype int8`、`--relayvsr-wan-offload off` が、INT8 の設定のまま各 1 回完走した。`bf16` を指定しても Wan の重みは INT8 だった。先読みなしの GPU 全体のピークは 15.5 GiB だった（先読みありは 14.0 GiB）。
+- **古い checkout**：`3decc41` の checkout を指すと、`auto` は理由をログに出して `fp8` で完走し、`on` はモデルを読み込む前にエラーで止まった。
+- **RelayVSR 単体**：同梱の `assets\demo\input.mp4`（624×360、1000 フレーム）を `relayvsr --fast` で 2 倍にすると、1 回目は 116 秒、2 回目は 78 秒だった（プロセス全体の壁時計）。
+- **目視**：利用者が、30 秒の素材の出力 6 本（2 倍の `off` と `auto`、4 倍の `auto`、window の描き直しの `off` と `auto`、BasicVSR++ 一次の `auto`）を見比べ、問題は無いと判断した（2026-12-27）。
+
+### `--relayvsr-fast` で測っていないもの
+
+- RTX 5080 と RTX 5060 Ti 以外の GPU。既定の `auto` はどの GPU でも有効になる。
+- 768 px の window、1080p の入力。
+- worker が実際に INT8 の設定を組めない状況（テストでは代役で確かめてある）と、`--upscale-order before` を中断して `--relayvsr-fast` を変えて再開する操作（テストだけ）。
+- BasicVSR++ 一次との同居と、`--relayvsr-wan-weights bf16`、`--relayvsr-kv-cache-dtype int8`、`--relayvsr-wan-offload off` との組み合わせは、Windows の 30 秒の素材で各 1 回動かしただけである。
 
 ## 挙動と制約
 
