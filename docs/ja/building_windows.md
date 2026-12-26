@@ -326,7 +326,7 @@ SwiftVR（`--secondary-restoration swiftvr-inline`、`--upscale swiftvr`）は f
 
 ### 6.3 オプション: RelayVSR（全画面アップスケールと LTX window の描き直し）
 
-RelayVSR は 2 か所で使えます。`--upscale relayvsr`（全画面アップスケール）と、LTX モデルでの `--secondary-restoration relayvsr`（window の描き直し）で、どちらも CLI のみです。fork [`sh202603/RelayVSR`](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）のチェックアウトと `uv sync --locked --extra cu128` の専用 venv、倍率ごとの重みを必要とし、チェックアウトの場所を `--relayvsr-repo` で渡します。jasna の venv には何も入りません。セットアップ手順は [worker_upscale.md の「RelayVSR に必要なもの」](worker_upscale.md#relayvsr-に必要なもの)、LTX window での使い方は [changes_vs_upstream.md の 3.4](changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr)。すでにチェックアウトがある場合は `git pull` で更新します。VRAM を減らす重みの先読み（`--relayvsr-wan-offload`、VRAM が 20 GB 未満の GPU では既定で有効）は 2026-12-06 の `d21ecae` 以降に、INT8 で速く動かす設定（`--relayvsr-fast`、既定は `off`）は 2026-12-26 の `a2e5896` 以降に入っています。どちらも依存の変更は無いので `uv sync` のやり直しは要りません。
+RelayVSR は 2 か所で使えます。`--upscale relayvsr`（全画面アップスケール）と、LTX モデルでの `--secondary-restoration relayvsr`（window の描き直し）で、どちらも CLI のみです。fork [`sh202603/RelayVSR`](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）のチェックアウトと `uv sync --locked --extra cu128` の専用 venv、倍率ごとの重みを必要とし、チェックアウトの場所を `--relayvsr-repo` で渡します。jasna の venv には何も入りません。セットアップ手順は [worker_upscale.md の「RelayVSR に必要なもの」](worker_upscale.md#relayvsr-に必要なもの)、LTX window での使い方は [changes_vs_upstream.md の 3.4](changes_vs_upstream.md#34-ltx-の-window-を描き直す二次復元swiftvr-inline--swiftvr-distill--relayvsr)。すでにチェックアウトがある場合は `git pull` で更新します。VRAM を減らす重みの先読み（`--relayvsr-wan-offload`、VRAM が 20 GB 未満の GPU では既定で有効）は 2026-12-06 の `d21ecae` 以降に、INT8 で速く動かす設定（`--relayvsr-fast`、checkout が対応していれば既定で有効）は 2026-12-26 の `a2e5896` 以降に入っています。どちらも依存の変更は無いので `uv sync` のやり直しは要りません。
 
 ### 6.4 オプション: kukkiri の LTX 重み
 
@@ -552,7 +552,7 @@ Select-String -Path "$Workspace\jasna\jasna\__init__.py" -Pattern "^__version__"
 - **`--ltx-previous-models` は無くなりました。** 代わりにモデル名 `--restoration-model-name ltx-v1`（2-step）か `ltx-4step-v1`（4-step）を使います。`alpha1` の名前のままの kukkiri のフォルダーは、改名するか `ltx-v1` で読みます（[ltx_kukkiri.md](ltx_kukkiri.md#0124modi-で変換したフォルダーを使う)）。
 - **スクリプトから実行している場合**は、次の 2 点も変わります。`--restoration-model-name none` だけの実行は、エラーで終わらず動画を再エンコードします。LTX のジョブに既定以外の `--temporal-overlap` を付けると、効果が無いという警告が出ます（実行は続きます）。
 - **kukkiri の重み**: 変換済みのフォルダー（`alpha2` の名前のもの）は、変換し直さずに使えます。kukkiri が勧めている新しい `kiyo-ltx-v1.2` を使う場合だけ、足りないファイルを追加で取得して（v1 だけがあれば 2 ファイルで計 14.7 GB、v1.1 の元の重みがあれば LoRA の 1.3 GB だけ）、`--kiyo v1.2` で別のフォルダーへ変換します（[ltx_kukkiri.md](ltx_kukkiri.md)）。変換済みのほかのフォルダーは残しておけます。
-- **RelayVSR を使う場合**: RelayVSR の checkout が `d21ecae`（2026-12-06）以降なら、更新は要りません。`--relayvsr-fast`（既定は `off`）を使う場合だけ、`a2e5896`（2026-12-26）以降が要ります。それより古い checkout は `git pull` で更新します（[worker_upscale.md](worker_upscale.md)）。
+- **RelayVSR を使う場合**: RelayVSR の checkout が `d21ecae`（2026-12-06）以降なら、更新は要りません。`a2e5896`（2026-12-26）以降に更新すると、既定で INT8 の設定で動きます（速くなり、出力がわずかに変わります。`--relayvsr-fast off` で前と同じ動作になります）。`d21ecae` より古い checkout は `git pull` で更新します（[worker_upscale.md](worker_upscale.md)）。
 - **`check_setup.py`**: `[INFO] trainer checkpoints` の行は、mmengine が残っているかどうかを示します。
 
 `0.13.0+modi` に戻すときは、9.5 節のコマンドのタグを `modi-v0130-final` に替えます。mmengine を消していた場合は、このコマンドで入り直します。`0.13.0+modi` は mmengine にパッチを当てて使うので、タグ `modi-v0130-final` の本ガイドの 5.4 節を実行します。native block をビルドしてあった場合は 6.5 節も実行し直します。両方の版を使い分けるなら、venv を行き来させず、`git worktree add ..\jasna-0130 modi-v0130-final` で別のディレクトリに取り出して専用の venv を作るほうが安全です。

@@ -249,7 +249,7 @@ class SessionConfig:
     # "auto", "on", "off": resolved per job by ``session_factory.relayvsr_wan_offload``.
     relayvsr_wan_offload: str = "auto"
     # "auto", "on", "off": resolved against the checkout by ``relayvsr_common.fast_in_use``.
-    relayvsr_fast: str = "off"
+    relayvsr_fast: str = "auto"
     # +modi: ``upscale_model`` "swiftvr" (the worker options are the ``swiftvr_*`` and
     # ``relayvsr_*`` fields above, which no secondary restoration uses in such a job).
     upscale_swiftvr_tile: float = UPSCALE_SWIFTVR_DEFAULT_TILE_MEGAPIXELS

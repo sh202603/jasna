@@ -149,8 +149,9 @@ def add_secondary_groups(parser: argparse.ArgumentParser) -> None:
     )
     relayvsr.add_argument(
         "--relayvsr-wan-weights", type=str, default="fp8", choices=["fp8", "bf16"],
-        help="fp8 halves the Wan weights on the GPU and speeds up the keyframes; it needs an RTX 40 series "
-             "or newer GPU and falls back to bf16 (with a warning) elsewhere (default: %(default)s).",
+        help="The Wan weights where --relayvsr-fast is not in use. fp8 halves them on the GPU and speeds up "
+             "the keyframes; it needs an RTX 40 series or newer GPU and falls back to bf16 (with a warning) "
+             "elsewhere (default: %(default)s).",
     )
     relayvsr.add_argument(
         "--relayvsr-kv-cache", type=str, default="auto", choices=["auto", "gpu", "cpu"],
@@ -171,13 +172,13 @@ def add_secondary_groups(parser: argparse.ArgumentParser) -> None:
     )
 
     relayvsr.add_argument(
-        "--relayvsr-fast", type=str, default="off", choices=["auto", "on", "off"],
+        "--relayvsr-fast", type=str, default="auto", choices=["auto", "on", "off"],
         help="Run RelayVSR with its own --fast options: INT8 weights and attention in both models, attention "
              "windows shared by nearby tokens, and the frame two windows share decoded once. The whole-frame "
              "upscale of a 480p video took 0.44 times as long at 2x and 0.37 times at 4x; the frames differ "
-             "slightly from the ones without it. Needs a RelayVSR checkout with the options (a2e5896 or "
-             "later). auto uses them where the checkout has them and --relayvsr-wan-weights elsewhere; on "
-             "is an error there (default: %(default)s).",
+             "slightly from the ones without it. auto uses them where the RelayVSR checkout has them "
+             "(a2e5896 or later) and --relayvsr-wan-weights elsewhere; on is an error there; off always "
+             "runs with --relayvsr-wan-weights (default: %(default)s).",
     )
 
 
@@ -281,7 +282,7 @@ def session_config_fields(args: argparse.Namespace, restoration_models: dict) ->
         relayvsr_kv_cache=str(getattr(args, "relayvsr_kv_cache", "auto")),
         relayvsr_kv_cache_dtype=str(getattr(args, "relayvsr_kv_cache_dtype", "native")),
         relayvsr_wan_offload=str(getattr(args, "relayvsr_wan_offload", "auto")),
-        relayvsr_fast=str(getattr(args, "relayvsr_fast", "off")),
+        relayvsr_fast=str(getattr(args, "relayvsr_fast", "auto")),
         upscale_swiftvr_tile=float(args.upscale_swiftvr_tile),
         upscale_swiftvr_window=int(args.upscale_swiftvr_window),
         upscale_order=str(getattr(args, "upscale_order", "after")),
@@ -429,7 +430,7 @@ def _check_worker_upscale(args: argparse.Namespace, secondary_name: str) -> None
         )
         if str(args.relayvsr_wan_offload) == "on":
             require_wan_offload(repo)  # here, not after the restoration has run
-        if str(getattr(args, "relayvsr_fast", "off")) == "on":
+        if str(getattr(args, "relayvsr_fast", "auto")) == "on":
             require_fast(repo)
 
 

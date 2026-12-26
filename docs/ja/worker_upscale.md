@@ -135,11 +135,11 @@ RelayVSR は jasna と別の torch（2.10、CUDA 12.8）に固定されている
 | `--relayvsr-python` | `<repo>/.venv` の Python | RelayVSR venv の Python。 |
 | `--relayvsr-weights-dir` | `<repo>/weights` | 重みの置き場所。 |
 | `--relayvsr-window-size` | `16` | キーフレームの間隔 + 1。大きいほど速いが、動きの速い場面で入力から離れやすい。 |
-| `--relayvsr-wan-weights` | `fp8` | `fp8`、`bf16`。`fp8` は RTX 40 以降が要り、使えなければ警告して `bf16` で動く。`bf16` は RelayVSR の基準の出力になる。 |
+| `--relayvsr-wan-weights` | `fp8` | `fp8`、`bf16`。`--relayvsr-fast` が効いていないときの Wan の重み。`fp8` は RTX 40 以降が要り、使えなければ警告して `bf16` で動く。`bf16` は RelayVSR の基準の出力になる。 |
 | `--relayvsr-kv-cache` | `auto` | `auto`、`gpu`、`cpu`。Wan の K/V キャッシュの置き場所。`auto` は、jasna が動画の開始後に使う VRAM を残して収まるときだけ GPU に置く。 |
 | `--relayvsr-kv-cache-dtype` | `native` | `native`、`int8`。`int8` はキャッシュを半分にし、出力がわずかに変わる。 |
 | `--relayvsr-wan-offload` | `auto` | `auto`、`on`、`off`。Wan の重みをホストメモリに置き、GPU へ先読みで送る（「[重みの先読み](#重みの先読み--relayvsr-wan-offload)」）。出力は変わらず、worker の VRAM が減る。 |
-| `--relayvsr-fast` | `off` | `auto`、`on`、`off`。RelayVSR の `--fast` の設定（INT8 の重みと attention など）で動かす（「[INT8 での高速化](#int8-での高速化--relayvsr-fast)」）。速くなり、出力がわずかに変わる。fork の `a2e5896` 以降が要る。 |
+| `--relayvsr-fast` | `auto` | `auto`、`on`、`off`。RelayVSR の `--fast` の設定（INT8 の重みと attention など）で動かす（「[INT8 での高速化](#int8-での高速化--relayvsr-fast)」）。速くなり、出力がわずかに変わる。`auto` は fork の `a2e5896` 以降の checkout で使い、それより前の checkout では使わない。 |
 
 ### RelayVSR の仕組み
 
@@ -605,13 +605,14 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 RelayVSR の fork は、2026-12-26 の `a2e5896` で INT8 の推論と、attention の計算を減らす設定を追加した。
 `--relayvsr-fast` を有効にすると、worker は RelayVSR 自身の `--fast` と同じ設定の組で動く。
 `--upscale relayvsr` と `--secondary-restoration relayvsr` の両方に効く。
-出力がわずかに変わるので、既定は `off` である。
+既定は `auto` なので、checkout を `a2e5896` 以降に更新すると、指定しなくてもこの設定で動く。
+出力がわずかに変わるので、更新の前と同じ出力がほしいときは `--relayvsr-fast off` を付ける。
 
 | 値 | 動作 |
 |---|---|
-| `off`（既定） | 使わない。Wan の重みは `--relayvsr-wan-weights` に従う。 |
-| `auto` | checkout が対応していれば使う。対応していなければ `--relayvsr-wan-weights` の重みで動き、理由をログに出す。 |
+| `auto`（既定） | checkout が対応していれば使う。対応していなければ `--relayvsr-wan-weights` の重みで動き、理由をログに出す。 |
 | `on` | 常に使う。checkout が対応していなければ起動時にエラーになる。 |
+| `off` | 使わない。Wan の重みは `--relayvsr-wan-weights` に従う。 |
 
 `--fast` が表す設定は次の 4 つである。
 worker は RelayVSR の `refvsr_inference.cli.FAST` をそのまま読むので、中身は checkout の版に従う。
@@ -627,7 +628,7 @@ worker は RelayVSR の `refvsr_inference.cli.FAST` をそのまま読むので�
 - **worker が組めなかったとき**：checkout が対応していても、worker がモデルを読み込む段階で失敗することがある（カーネルがコンパイルできない、など）。`auto` では警告を出して `--relayvsr-wan-weights` の重みで読み直し、`on` ではエラーにする。動画の途中で失敗した場合は読み直さず、そのジョブのエラーになる。
 - **GPU の条件**：FP8 と違い、INT8 のカーネルに GPU の世代の条件は無い。ただし RTX 5080 以外では動かしていない。
 - **VRAM とホストメモリ**：先読みで固定するホストメモリは INT8 でも 4.05 GiB で、`fp8` と同じだった。K/V キャッシュは BF16 のままなので、`--relayvsr-kv-cache` と `--relayvsr-kv-cache-dtype` の働きは変わらない。
-- **保存済みデータ**：`--upscale-order before` では、この設定が効くかどうかが変わると、保存済みデータと合わなくなる（破棄するかを尋ねる）。`auto` は checkout に照らした結果で比べるので、中断の後で checkout を更新した場合も同じ扱いになる。
+- **保存済みデータ**：`--upscale-order before` では、この設定が効くかどうかが変わると、保存済みデータと合わなくなる（破棄するかを尋ねる）。`auto` は checkout に照らした結果で比べるので、中断の後で checkout を `a2e5896` 以降に更新した場合も同じ扱いになる。`--relayvsr-fast off` を付ければ、更新の前の保存済みデータをそのまま使える。
 - **設定タグ**：`--upscale relayvsr` の出力の設定タグには、指定した値（`auto`）でなく、実際に使ったかどうかを `fast` として書く。
 - **初回**：カーネルのコンパイルに数秒かかる。
 
@@ -668,7 +669,7 @@ LTX の window の描き直し（`--secondary-restoration relayvsr`、出力は 
 
 測っていないものは次のとおりである。
 
-- Windows と、RTX 5080 以外の GPU。
+- Windows と、RTX 5080 以外の GPU。既定の `auto` はどちらでも有効になる。
 - BasicVSR++ 一次との同居、768 px の window、1080p の入力。
 - `--relayvsr-wan-weights bf16`、`--relayvsr-kv-cache-dtype int8`、`--relayvsr-wan-offload off` との組み合わせ。
 

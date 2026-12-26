@@ -191,10 +191,18 @@ def test_relayvsr_upscaling_writes_through_a_stream(tmp_path):
     worker = pipeline._session.upscale_worker
     assert (worker.kwargs["scale"], worker.kwargs["window_size"]) == (2, 12)
     assert worker.kwargs["wan_offload"] is True and wan_offload.call_args.args[2] == tmp_path
-    assert (worker.kwargs["fast"], worker.kwargs["fast_required"]) == (False, False)  # off unless asked for
+    assert (worker.kwargs["fast"], worker.kwargs["fast_required"]) == (False, False)  # auto, and no such checkout
 
 
-@pytest.mark.parametrize(("mode", "has_options", "expected"), [("on", True, (True, True)), ("auto", True, (True, False)), ("auto", False, (False, False))])
+@pytest.mark.parametrize(
+    ("mode", "has_options", "expected"),
+    [
+        ("on", True, (True, True)),
+        ("auto", True, (True, False)),
+        ("auto", False, (False, False)),
+        ("off", True, (False, False)),
+    ],
+)
 def test_relayvsr_fast_follows_the_checkout(tmp_path, caplog, mode, has_options, expected):
     pipeline = _worker_pipeline("relayvsr", relayvsr_fast=mode)
     repo = _relayvsr_checkout(tmp_path / "repo", streaming=True, fast=has_options)
@@ -208,7 +216,7 @@ def test_relayvsr_fast_follows_the_checkout(tmp_path, caplog, mode, has_options,
 
     worker = pipeline._session.upscale_worker
     assert (worker.kwargs["fast"], worker.kwargs["fast_required"]) == expected
-    assert ("checkout without the --fast options" in caplog.text) == (not has_options)
+    assert ("checkout without the --fast options" in caplog.text) == (mode == "auto" and not has_options)
 
 
 def test_a_worker_upscaler_leaves_a_video_that_is_tall_enough_alone():
@@ -227,16 +235,19 @@ def test_the_settings_tag_records_the_worker_upscaler():
     assert (swiftvr["model"], swiftvr["height"], swiftvr["tile"], swiftvr["window"]) == ("swiftvr", 720, 0.8, 89)
     relayvsr = _upscale_settings(session_config(upscale_model="relayvsr"))
     assert (relayvsr["window_size"], relayvsr["wan_weights"], relayvsr["wan_offload"]) == (16, "fp8", "auto")
-    assert relayvsr["fast"] is False
+    assert relayvsr["fast"] is False  # auto with no checkout that has the options
 
 
 def test_the_settings_tag_records_whether_relayvsr_ran_fast_not_auto(tmp_path):
+    from dataclasses import replace
+
     from factories import session_config
     from jasna.settings_tag import _upscale_settings
 
     repo = _relayvsr_checkout(tmp_path, streaming=True, fast=True)
-    config = session_config(upscale_model="relayvsr", relayvsr_repo=str(repo), relayvsr_fast="auto")
-    assert _upscale_settings(config)["fast"] is True
+    config = session_config(upscale_model="relayvsr", relayvsr_repo=str(repo))
+    assert config.relayvsr_fast == "auto" and _upscale_settings(config)["fast"] is True
+    assert _upscale_settings(replace(config, relayvsr_fast="off"))["fast"] is False
 
 
 def test_a_worker_upscale_writer_offers_its_gpu_turn_and_holds_it_while_the_worker_runs():

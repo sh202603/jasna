@@ -180,11 +180,11 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
 | `--relayvsr-python` | the Python of `<repo>/.venv` | Python of the RelayVSR venv. |
 | `--relayvsr-weights-dir` | `<repo>/weights` | Where the checkpoints are. |
 | `--relayvsr-window-size` | `16` | Keyframe interval + 1. Larger is faster, and drifts further from the input where the motion is fast. |
-| `--relayvsr-wan-weights` | `fp8` | `fp8`, `bf16`. `fp8` needs an RTX 40 series or newer GPU; elsewhere the worker warns and runs `bf16`. `bf16` gives RelayVSR's reference output. |
+| `--relayvsr-wan-weights` | `fp8` | `fp8`, `bf16`. The Wan weights where `--relayvsr-fast` is not in use. `fp8` needs an RTX 40 series or newer GPU; elsewhere the worker warns and runs `bf16`. `bf16` gives RelayVSR's reference output. |
 | `--relayvsr-kv-cache` | `auto` | `auto`, `gpu`, `cpu`. Where the Wan K/V cache lives. `auto` puts it on the GPU only when it fits beside the VRAM jasna takes after the video has begun. |
 | `--relayvsr-kv-cache-dtype` | `native` | `native`, `int8`. `int8` halves the cache and changes the output slightly. |
 | `--relayvsr-wan-offload` | `auto` | `auto`, `on`, `off`. Keeps the Wan weights in host memory and streams them to the GPU ahead of the computation ([Weight streaming](#weight-streaming---relayvsr-wan-offload)). The output is the same and the worker takes less VRAM. |
-| `--relayvsr-fast` | `off` | `auto`, `on`, `off`. Runs RelayVSR with the settings of its `--fast` (INT8 weights and attention, among others; [INT8 inference](#int8-inference---relayvsr-fast)). Faster, with slightly different frames. Needs the fork at `a2e5896` or later. |
+| `--relayvsr-fast` | `auto` | `auto`, `on`, `off`. Runs RelayVSR with the settings of its `--fast` (INT8 weights and attention, among others; [INT8 inference](#int8-inference---relayvsr-fast)). Faster, with slightly different frames. `auto` uses them with a checkout of the fork at `a2e5896` or later and not with an older one. |
 
 ### How RelayVSR runs
 
@@ -843,13 +843,15 @@ wrong (2026-12-07).
 Since `a2e5896` of 2026-12-26 the RelayVSR fork has INT8 inference and settings that cut the work
 of the attention. With `--relayvsr-fast` the worker runs with the settings RelayVSR's own `--fast`
 stands for. It applies to both `--upscale relayvsr` and `--secondary-restoration relayvsr`. The
-frames differ slightly, so the default is `off`.
+default is `auto`, so a checkout updated to `a2e5896` or later runs with these settings without
+the option being given. The frames differ slightly: pass `--relayvsr-fast off` for the output from
+before the update.
 
 | Value | What it does |
 |---|---|
-| `off` (default) | Not used. The Wan weights follow `--relayvsr-wan-weights`. |
-| `auto` | Used where the checkout has the settings. Elsewhere the worker runs with the weights of `--relayvsr-wan-weights` and the log says why. |
+| `auto` (default) | Used where the checkout has the settings. Elsewhere the worker runs with the weights of `--relayvsr-wan-weights` and the log says why. |
 | `on` | Always used. A checkout without the settings is a startup error. |
+| `off` | Not used. The Wan weights follow `--relayvsr-wan-weights`. |
 
 `--fast` stands for the four settings below. The worker reads RelayVSR's
 `refvsr_inference.cli.FAST` as it is, so the list follows the revision of the checkout.
@@ -875,7 +877,8 @@ How it behaves:
   `--relayvsr-kv-cache-dtype` work as before.
 - **Saved work.** With `--upscale-order before`, saved work no longer matches when the settings
   go into or out of use, and jasna asks whether to discard it. `auto` is compared by what the
-  checkout gives, so a checkout updated after an interruption is treated the same way.
+  checkout gives, so a checkout updated to `a2e5896` or later after an interruption is treated
+  the same way. With `--relayvsr-fast off` the work saved before the update is used as it is.
 - **Settings tag.** The settings tag of a `--upscale relayvsr` output records as `fast` whether
   the settings were used, not the value given (`auto`).
 - **First run.** Compiling the kernels takes several seconds.
@@ -936,7 +939,7 @@ Redrawing the LTX windows (`--secondary-restoration relayvsr`, 640×480 output):
 
 Not measured:
 
-- Windows, and GPUs other than the RTX 5080.
+- Windows, and GPUs other than the RTX 5080. The default `auto` turns the settings on there too.
 - Beside a BasicVSR++ primary, 768 px windows, 1080p input.
 - With `--relayvsr-wan-weights bf16`, `--relayvsr-kv-cache-dtype int8` or
   `--relayvsr-wan-offload off`.

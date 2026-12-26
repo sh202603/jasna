@@ -139,7 +139,7 @@ class RelayvsrWorker:
         if self._fast_required and not fast:
             raise RuntimeError(
                 "[relayvsr] --relayvsr-fast on: the worker could not build its stream with RelayVSR's --fast "
-                "options (its traceback is on stderr); --relayvsr-fast auto or off runs without them"
+                "options (its traceback is on stderr); --relayvsr-fast auto falls back to --relayvsr-wan-weights, off never asks for them"
             )
         held = (header.get("scale"), used, streamed, pinned, fast)
         if held == self._held:

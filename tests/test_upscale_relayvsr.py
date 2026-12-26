@@ -323,6 +323,7 @@ def test_the_fast_options_are_read_off_the_checkout(tmp_path):
     assert [relayvsr_common.fast_in_use(mode, new) for mode in relayvsr_common.FAST_MODES] == [True, True, False]
     assert not relayvsr_common.fast_in_use("auto", old)
     assert not relayvsr_common.fast_in_use("off", "")  # no checkout is read for it
+    assert not relayvsr_common.fast_in_use("auto", "")  # nor in a job that names none
     with pytest.raises(RuntimeError, match="--relayvsr-fast on needs a RelayVSR checkout with the --fast options"):
         relayvsr_common.fast_in_use("on", old)
 

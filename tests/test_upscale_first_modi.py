@@ -118,11 +118,12 @@ def test_saved_ltx_work_follows_what_the_upscaled_frames_depend_on(job):
         assert _digests(replace(config, **change), source, output, metadata)[1] == latents, change
     # RelayVSR's --fast options change the frames; "off" and an "auto" that finds no such
     # checkout leave the fingerprint of jobs saved before the option.
-    assert _digests(replace(config, relayvsr_fast="auto"), source, output, metadata) == _digests(config, source, output, metadata)
+    assert config.relayvsr_fast == "auto"
+    assert _digests(replace(config, relayvsr_fast="off"), source, output, metadata) == _digests(config, source, output, metadata)
     checkout = source.parent / "RelayVSR" / "refvsr_inference"
     checkout.mkdir(parents=True)
     (checkout / "cli.py").write_text('\nFAST = {"wan_weights": "int8"}\n', encoding="utf-8")
-    fast = replace(config, relayvsr_repo=str(checkout.parent))
+    fast = replace(config, relayvsr_repo=str(checkout.parent), relayvsr_fast="off")
     job_off, latents_off = _digests(fast, source, output, metadata)
     assert latents_off == latents and "relayvsr_fast" not in job_inputs(fast, source, output, metadata, None)["settings"]
     job_fast, latents_fast = _digests(replace(fast, relayvsr_fast="auto"), source, output, metadata)

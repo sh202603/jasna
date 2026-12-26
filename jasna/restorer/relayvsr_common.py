@@ -22,7 +22,8 @@ _SESSION_REL = Path("refvsr_inference") / "runtime" / "session.py"
 _CLI_REL = Path("refvsr_inference") / "cli.py"
 
 FAST_MODES = ("auto", "on", "off")
-"""``--relayvsr-fast``: ``auto`` uses RelayVSR's ``--fast`` options where the checkout has them."""
+"""``--relayvsr-fast``: ``auto`` (the default) uses RelayVSR's ``--fast`` options where the
+checkout has them."""
 
 # The factor belongs to the checkpoints: each one has its own pair, and a mixed pair does not load.
 _CHECKPOINTS = {
@@ -91,8 +92,8 @@ def fast_in_use(mode: str, repo: str | Path) -> bool:
     """``--relayvsr-fast`` resolved against the checkout: whether the worker is asked for
     RelayVSR's ``--fast`` options. ``auto`` is off with a checkout from before them, ``on`` is
     an error there."""
-    if mode == "off":
-        return False
+    if mode == "off" or (mode == "auto" and not str(repo or "").strip()):
+        return False  # no checkout is named in a job without RelayVSR
     path = Path(str(repo)).expanduser()
     if mode == "on":
         require_fast(path)
