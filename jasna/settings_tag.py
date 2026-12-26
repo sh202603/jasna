@@ -61,10 +61,13 @@ def _upscale_settings(config: SessionConfig) -> dict[str, object] | None:
             accel=config.swiftvr_accel, tile=config.upscale_swiftvr_tile, window=config.upscale_swiftvr_window
         )
     if config.upscale_model == "relayvsr":  # +modi
+        from jasna.restorer.relayvsr_common import fast_in_use
+
         settings.update(
             window_size=config.relayvsr_window_size, wan_weights=config.relayvsr_wan_weights,
             kv_cache=config.relayvsr_kv_cache, kv_cache_dtype=config.relayvsr_kv_cache_dtype,
             wan_offload=config.relayvsr_wan_offload,
+            fast=fast_in_use(config.relayvsr_fast, config.relayvsr_repo),  # what ran, not auto
         )
     if config.upscale_model == "dlss5":
         settings.update(

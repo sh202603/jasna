@@ -299,6 +299,8 @@ def _build_secondary_restorer(config: SessionConfig, device: "torch.device"):
             kv_cache=config.relayvsr_kv_cache,
             kv_cache_dtype=config.relayvsr_kv_cache_dtype,
             wan_offload=relayvsr_wan_offload(config, device, repo),
+            fast=relayvsr_fast(config, repo),
+            fast_required=config.relayvsr_fast == "on",
         )
     raise ValueError(f"Unsupported secondary restoration: {config.secondary_restoration}")
 
@@ -320,7 +322,7 @@ def _relayvsr_paths(config: SessionConfig) -> tuple[Path, Path, Path]:
 def _wan_offload_verdict(config: SessionConfig, device: "torch.device", repo: Path) -> tuple[bool, str | None]:
     """``(streamed, why auto left the weights on the GPU)`` of ``--relayvsr-wan-offload``; the
     reason is ``None`` where there is nothing to tell the user."""
-    from jasna.restorer.relayvsr_common import require_wan_offload, supports_wan_offload
+    from jasna.restorer.relayvsr_common import fast_in_use, require_wan_offload, supports_wan_offload
 
     mode = str(config.relayvsr_wan_offload)
     if mode == "off":
@@ -343,7 +345,8 @@ def _wan_offload_verdict(config: SessionConfig, device: "torch.device", repo: Pa
             "checkout to its current windows-support branch to free that VRAM)"
         )
     fp8 = config.relayvsr_wan_weights == "fp8" and torch.cuda.get_device_capability(device) >= (8, 9)
-    host_bytes = RELAYVSR_WAN_HOST_BYTES["fp8" if fp8 else "bf16"]
+    weights = "int8" if fast_in_use(config.relayvsr_fast, repo) else "fp8" if fp8 else "bf16"
+    host_bytes = RELAYVSR_WAN_HOST_BYTES[weights]
     available = psutil.virtual_memory().available
     if available < 2 * host_bytes:
         return False, (
@@ -362,6 +365,22 @@ def relayvsr_wan_offload(config: SessionConfig, device: "torch.device", repo: Pa
     if reason:
         logger.info(reason)
     return streamed
+
+
+def relayvsr_fast(config: SessionConfig, repo: Path) -> bool:
+    """+modi: whether the RelayVSR worker is asked for RelayVSR's ``--fast`` options
+    (``--relayvsr-fast``): INT8 weights and attention in both models, attention windows shared by
+    nearby tokens, and the frame two windows share decoded once. The frames differ slightly.
+    ``auto`` leaves them out with a checkout from before the options and says so."""
+    from jasna.restorer.relayvsr_common import fast_in_use
+
+    fast = fast_in_use(config.relayvsr_fast, repo)
+    if config.relayvsr_fast == "auto" and not fast:
+        logger.info(
+            "RelayVSR checkout without the --fast options: the worker runs with the %s Wan weights (update "
+            "the checkout to its current windows-support branch for the INT8 options)", config.relayvsr_wan_weights,
+        )
+    return fast
 
 
 def relayvsr_reserve_bytes(config: SessionConfig, output_size: "Size") -> int:
@@ -550,7 +569,8 @@ def worker_upscale_writer(
             rv_python=rv_python, weights_dir=weights_dir, device=str(device), scale=scale,
             window_size=int(config.relayvsr_window_size), wan_weights=str(config.relayvsr_wan_weights),
             kv_cache=str(config.relayvsr_kv_cache), kv_cache_dtype=str(config.relayvsr_kv_cache_dtype),
-            wan_offload=relayvsr_wan_offload(config, device, repo), verbose=verbose,
+            wan_offload=relayvsr_wan_offload(config, device, repo),
+            fast=relayvsr_fast(config, repo), fast_required=config.relayvsr_fast == "on", verbose=verbose,
         )
     upscaler = RelayvsrStreamUpscaler(
         session.upscale_worker, device, source_size=source_size, output_size=output_size, strength=strength,
@@ -747,8 +767,9 @@ the SwiftVR worker holds 5.5 GB between windows, the RelayVSR worker 5.0 GB with
 on the GPU). The RelayVSR worker with streamed weights is exempt."""
 
 
-RELAYVSR_WAN_HOST_BYTES = {"fp8": int(4.1 * 2**30), "bf16": int(8.1 * 2**30)}
-"""Host memory the streamed Wan block weights lock (RelayVSR's own measurement, both factors)."""
+RELAYVSR_WAN_HOST_BYTES = {"fp8": int(4.1 * 2**30), "int8": int(4.1 * 2**30), "bf16": int(8.1 * 2**30)}
+"""Host memory the streamed Wan block weights lock (RelayVSR's own measurement, both factors;
+INT8, the weights of ``--relayvsr-fast``, measured 4.05 GiB like FP8 on 2026-12-26)."""
 
 
 RELAYVSR_LTX_TIGHT_PIXELS = 2560 * 1920
@@ -807,6 +828,10 @@ def _validate_window_restorer(refined: SessionConfig) -> None:
             from jasna.restorer.relayvsr_common import require_wan_offload
 
             require_wan_offload(repo)
+        if refined.relayvsr_fast == "on":
+            from jasna.restorer.relayvsr_common import require_fast
+
+            require_fast(repo)
     else:
         from jasna.restorer.swiftvr_distill_model import resolve_swiftvr_distill_model_path
 

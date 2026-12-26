@@ -85,10 +85,25 @@ def _upscale_identity(config: SessionConfig) -> list | None:
     not depend on the upscale."""
     if not config.upscales_first:
         return None
-    return [
+    identity = [
         config.upscale_model, config.upscale_height, config.upscale_strength, config.relayvsr_window_size,
         config.relayvsr_wan_weights, config.relayvsr_kv_cache_dtype,
     ]
+    # Resolved, so that an ``auto`` job saved with one checkout is not continued with another's
+    # frames; named only when on, which keeps the fingerprint of jobs saved before the option.
+    if _relayvsr_fast(config):
+        identity.append("fast")
+    return identity
+
+
+def _relayvsr_fast(config: SessionConfig) -> bool:
+    """+modi: whether the job's RelayVSR worker is asked for RelayVSR's ``--fast`` options
+    (``--relayvsr-fast`` resolved against the checkout; off in a job without RelayVSR)."""
+    if "relayvsr" not in (config.upscale_model, config.secondary_restoration):
+        return False
+    from jasna.restorer.relayvsr_common import fast_in_use
+
+    return fast_in_use(config.relayvsr_fast, config.relayvsr_repo)
 
 
 def _has_render_work(render: Path) -> bool:
@@ -150,6 +165,10 @@ def job_inputs(config: SessionConfig, source: Path, output: Path, metadata, spli
         del settings[key]
     if settings["upscale_order"] == "after":  # +modi: keeps the fingerprint of checkpoints saved before the option
         del settings["upscale_order"]
+    if _relayvsr_fast(config):  # +modi: what the worker is asked for, not ``auto``
+        settings["relayvsr_fast"] = "on"
+    else:  # as before the option
+        del settings["relayvsr_fast"]
     ranges = resolve_restorations(
         splice_plan.segments if splice_plan is not None else (),
         job_restoration(config.restoration_model_name, config.ltx_seed),

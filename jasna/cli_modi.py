@@ -170,6 +170,17 @@ def add_secondary_groups(parser: argparse.ArgumentParser) -> None:
              "under 20 GB when the checkout has it and the host memory is free (default: %(default)s).",
     )
 
+    relayvsr.add_argument(
+        "--relayvsr-fast", type=str, default="off", choices=["auto", "on", "off"],
+        help="Run RelayVSR with its own --fast options: INT8 weights and attention in both models, attention "
+             "windows shared by nearby tokens, and the frame two windows share decoded once. The whole-frame "
+             "upscale of a 480p video took 0.44 times as long at 2x and 0.37 times at 4x; the frames differ "
+             "slightly from the ones without it. Needs a RelayVSR checkout with the options (a2e5896 or "
+             "later). auto uses them where the checkout has them and --relayvsr-wan-weights elsewhere; on "
+             "is an error there (default: %(default)s).",
+    )
+
+
 def add_upscale_arguments(upscale) -> None:
     from jasna.session_config import (
         UPSCALE_ORDERS,
@@ -270,6 +281,7 @@ def session_config_fields(args: argparse.Namespace, restoration_models: dict) ->
         relayvsr_kv_cache=str(getattr(args, "relayvsr_kv_cache", "auto")),
         relayvsr_kv_cache_dtype=str(getattr(args, "relayvsr_kv_cache_dtype", "native")),
         relayvsr_wan_offload=str(getattr(args, "relayvsr_wan_offload", "auto")),
+        relayvsr_fast=str(getattr(args, "relayvsr_fast", "off")),
         upscale_swiftvr_tile=float(args.upscale_swiftvr_tile),
         upscale_swiftvr_window=int(args.upscale_swiftvr_window),
         upscale_order=str(getattr(args, "upscale_order", "after")),
@@ -410,13 +422,15 @@ def _check_worker_upscale(args: argparse.Namespace, secondary_name: str) -> None
     else:
         if int(args.relayvsr_window_size) < 2:
             raise ValueError("--relayvsr-window-size must be at least 2")
-        from jasna.restorer.relayvsr_common import require_wan_offload, resolve_relayvsr_paths
+        from jasna.restorer.relayvsr_common import require_fast, require_wan_offload, resolve_relayvsr_paths
 
         repo, _, _ = resolve_relayvsr_paths(
             args.relayvsr_repo, args.relayvsr_python, args.relayvsr_weights_dir, option=option
         )
         if str(args.relayvsr_wan_offload) == "on":
             require_wan_offload(repo)  # here, not after the restoration has run
+        if str(getattr(args, "relayvsr_fast", "off")) == "on":
+            require_fast(repo)
 
 
 def check_job_options(args: argparse.Namespace, *, restoration_backend: str) -> None:

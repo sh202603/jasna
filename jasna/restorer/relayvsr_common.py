@@ -19,6 +19,10 @@ from pathlib import Path
 RELAYVSR_FORK_URL = "https://github.com/sh202603/RelayVSR"
 
 _SESSION_REL = Path("refvsr_inference") / "runtime" / "session.py"
+_CLI_REL = Path("refvsr_inference") / "cli.py"
+
+FAST_MODES = ("auto", "on", "off")
+"""``--relayvsr-fast``: ``auto`` uses RelayVSR's ``--fast`` options where the checkout has them."""
 
 # The factor belongs to the checkpoints: each one has its own pair, and a mixed pair does not load.
 _CHECKPOINTS = {
@@ -64,6 +68,36 @@ def require_wan_offload(repo: Path) -> None:
             f"--relayvsr-wan-offload on needs a RelayVSR checkout with weight streaming, which {repo} "
             f"does not have. Update it to the current windows-support branch of {RELAYVSR_FORK_URL}."
         )
+
+
+def supports_fast(repo: Path) -> bool:
+    """Whether the checkout has the options of RelayVSR's ``--fast`` (INT8 inference, shared
+    attention windows and history reuse, in ``windows-support`` since ``a2e5896``): the worker
+    reads them from ``refvsr_inference.cli.FAST``."""
+    cli = Path(repo) / _CLI_REL
+    return cli.is_file() and "\nFAST = {" in cli.read_text(encoding="utf-8", errors="ignore")
+
+
+def require_fast(repo: Path) -> None:
+    """``--relayvsr-fast on`` with a checkout from before the options."""
+    if not supports_fast(repo):
+        raise RuntimeError(
+            f"--relayvsr-fast on needs a RelayVSR checkout with the --fast options, which {repo} does "
+            f"not have. Update it to the current windows-support branch of {RELAYVSR_FORK_URL}."
+        )
+
+
+def fast_in_use(mode: str, repo: str | Path) -> bool:
+    """``--relayvsr-fast`` resolved against the checkout: whether the worker is asked for
+    RelayVSR's ``--fast`` options. ``auto`` is off with a checkout from before them, ``on`` is
+    an error there."""
+    if mode == "off":
+        return False
+    path = Path(str(repo)).expanduser()
+    if mode == "on":
+        require_fast(path)
+        return True
+    return supports_fast(path)
 
 
 def relayvsr_checkpoints(weights_dir: Path, scale: int) -> tuple[Path, Path]:

@@ -28,9 +28,17 @@ that is free at the video's first frame. The parent shares the card and grows af
 moment, so it names the bytes it will still take (``reserve``) and the worker keeps the cache
 in host memory when the cache does not fit beside them.
 
+With ``--fast`` the stream is built with what RelayVSR's own ``--fast`` stands for
+(``refvsr_inference.cli.FAST``: INT8 weights and attention in both models, attention windows
+shared by nearby tokens, and the frame two windows share decoded once). The frames differ
+slightly from the ones without it. When the stream cannot be built that way, the worker builds
+it with ``--wan-weights`` instead and says so in ``STATE``; the parent decides whether that is
+an error.
+
 Wire protocol (parent = jasna venv, child = this); frames are RGB uint8, HWC. ``STATE`` is
-``"scale","wan_weights","wan_offload","pinned"`` (``pinned`` is null without ``--wan-offload``
-and false when the host memory of the weights could not be locked):
+``"scale","wan_weights","wan_offload","pinned","fast"`` (``pinned`` is null without
+``--wan-offload`` and false when the host memory of the weights could not be locked; ``fast``
+is whether the stream runs with RelayVSR's ``--fast`` options):
   child  -> parent (once): ``{"status":"ready",STATE}\\n``
   parent -> child : ``{"op":"begin","h","w","wan","flash","reserve"}\\n`` (``reserve``: bytes of
                     GPU memory the parent will still take during the video, 0 when left out)
@@ -76,6 +84,8 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--kv-cache-dtype", default="native", choices=["native", "int8"])
     ap.add_argument("--wan-offload", action="store_true",
                     help="keep the Wan block weights in host memory and stream them to the GPU")
+    ap.add_argument("--fast", action="store_true",
+                    help="RelayVSR's --fast (INT8 and shared attention windows); --wan-weights when it cannot be built")
     ap.add_argument("--verbose", action="store_true", help="send worker stdout to stderr, not /dev/null")
     return ap.parse_args()
 
@@ -123,7 +133,7 @@ def _log(text: str) -> None:
     print(f"[relayvsr-frame-worker] {text}", file=sys.stderr, flush=True)
 
 
-def _state(stream) -> dict:
+def _state(stream, fast: bool) -> dict:
     """What the parent reports about the pair the worker holds."""
     streamer = getattr(stream.wan, "block_streamer", None)
     return {
@@ -131,6 +141,7 @@ def _state(stream) -> dict:
         "wan_weights": stream.wan_weights,
         "wan_offload": streamer is not None,
         "pinned": None if streamer is None else bool(streamer.pinned),
+        "fast": bool(fast),
     }
 
 
@@ -234,34 +245,50 @@ def main() -> None:
 
     cuda = str(args.device).startswith("cuda")
 
-    def load(wan: str, flash: str):
-        started = time.perf_counter()
-        # Named only when asked for: a checkout from before the option does not take the argument.
-        offload = {"wan_offload": True} if args.wan_offload else {}
-        stream = build_stream(
-            wan, flash,
-            device=args.device, dtype="bf16", window_size=args.window_size, seed=_SEED,
-            kv_cache=args.kv_cache, kv_cache_dtype=args.kv_cache_dtype, wan_weights=args.wan_weights,
-            **offload,
-        )
-        state = _state(stream)
-        streamed = ""
-        if state["wan_offload"]:
-            streamed = f", streamed from {'locked' if state['pinned'] else 'pageable'} host memory"
-        _log(
-            f"loaded the {stream.scale}x pair in {time.perf_counter() - started:.1f}s "
-            f"(Wan weights {stream.wan_weights}{streamed}, window size {args.window_size})"
-        )
-        return stream
-
     def release() -> None:
         gc.collect()
         if cuda:
             torch.cuda.empty_cache()
 
+    def load(wan: str, flash: str):
+        """``(stream, whether it runs with RelayVSR's --fast options)``."""
+        started = time.perf_counter()
+        options = dict(
+            device=args.device, dtype="bf16", window_size=args.window_size, seed=_SEED,
+            kv_cache=args.kv_cache, kv_cache_dtype=args.kv_cache_dtype, wan_weights=args.wan_weights,
+        )
+        if args.wan_offload:
+            # Named only when asked for: a checkout from before the option does not take the argument.
+            options["wan_offload"] = True
+        stream = None
+        if args.fast:
+            try:
+                # RelayVSR's own list, so that --fast means here what it means on its command line.
+                from refvsr_inference.cli import FAST
+
+                stream = build_stream(wan, flash, **{**options, **FAST})
+            except Exception as e:  # an older checkout, a kernel that does not compile on this GPU
+                traceback.print_exc()
+                _log(f"the --fast options are not available ({type(e).__name__}: {e}); loading without them")
+                stream = None
+                release()  # what the failed attempt left on the GPU
+        fast = stream is not None
+        if stream is None:
+            stream = build_stream(wan, flash, **options)
+        state = _state(stream, fast)
+        streamed = ""
+        if state["wan_offload"]:
+            streamed = f", streamed from {'locked' if state['pinned'] else 'pageable'} host memory"
+        _log(
+            f"loaded the {stream.scale}x pair in {time.perf_counter() - started:.1f}s "
+            f"(Wan weights {stream.wan_weights}{streamed}, window size {args.window_size}"
+            f"{', fast' if fast else ''})"
+        )
+        return stream, fast
+
     loaded = (os.path.abspath(args.wan_checkpoint), os.path.abspath(args.flash_checkpoint))
-    stream = load(*loaded)
-    _send(proto, {"status": "ready", **_state(stream)})
+    stream, fast = load(*loaded)
+    _send(proto, {"status": "ready", **_state(stream, fast)})
 
     while True:
         header = _read_header(stdin)
@@ -275,12 +302,12 @@ def main() -> None:
             if stream is None or wanted != loaded:
                 stream = None
                 release()  # the old Wan weights leave before the new ones arrive
-                stream = load(*wanted)
+                stream, fast = load(*wanted)
                 loaded = wanted
             if args.kv_cache == "auto":
                 # Per video: the stream outlives it, and the next one may come with another reserve.
                 stream.wan_kv_cache = _kv_cache_beside(stream, torch, height, width, int(header.get("reserve", 0)))
-            _send(proto, {"status": "begin", **_state(stream)})
+            _send(proto, {"status": "begin", **_state(stream, fast)})
             started = time.perf_counter()
             done = _run_video(stream, stdin, proto, torch, InputFrame, to_uint8, height, width)
             if args.verbose:

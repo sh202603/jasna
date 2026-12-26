@@ -191,6 +191,24 @@ def test_relayvsr_upscaling_writes_through_a_stream(tmp_path):
     worker = pipeline._session.upscale_worker
     assert (worker.kwargs["scale"], worker.kwargs["window_size"]) == (2, 12)
     assert worker.kwargs["wan_offload"] is True and wan_offload.call_args.args[2] == tmp_path
+    assert (worker.kwargs["fast"], worker.kwargs["fast_required"]) == (False, False)  # off unless asked for
+
+
+@pytest.mark.parametrize(("mode", "has_options", "expected"), [("on", True, (True, True)), ("auto", True, (True, False)), ("auto", False, (False, False))])
+def test_relayvsr_fast_follows_the_checkout(tmp_path, caplog, mode, has_options, expected):
+    pipeline = _worker_pipeline("relayvsr", relayvsr_fast=mode)
+    repo = _relayvsr_checkout(tmp_path / "repo", streaming=True, fast=has_options)
+    paths = (repo, tmp_path / "py", tmp_path / "weights")
+
+    with patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths), \
+            patch("jasna.session_factory.relayvsr_wan_offload", return_value=True), \
+            patch("jasna.upscale.relayvsr.RelayvsrWorker", _Worker), \
+            caplog.at_level("INFO", logger="jasna.session_factory"):
+        pipeline._frame_writer(_Writer(), video_metadata(video_width=640, video_height=480), None)
+
+    worker = pipeline._session.upscale_worker
+    assert (worker.kwargs["fast"], worker.kwargs["fast_required"]) == expected
+    assert ("checkout without the --fast options" in caplog.text) == (not has_options)
 
 
 def test_a_worker_upscaler_leaves_a_video_that_is_tall_enough_alone():
@@ -209,6 +227,16 @@ def test_the_settings_tag_records_the_worker_upscaler():
     assert (swiftvr["model"], swiftvr["height"], swiftvr["tile"], swiftvr["window"]) == ("swiftvr", 720, 0.8, 89)
     relayvsr = _upscale_settings(session_config(upscale_model="relayvsr"))
     assert (relayvsr["window_size"], relayvsr["wan_weights"], relayvsr["wan_offload"]) == (16, "fp8", "auto")
+    assert relayvsr["fast"] is False
+
+
+def test_the_settings_tag_records_whether_relayvsr_ran_fast_not_auto(tmp_path):
+    from factories import session_config
+    from jasna.settings_tag import _upscale_settings
+
+    repo = _relayvsr_checkout(tmp_path, streaming=True, fast=True)
+    config = session_config(upscale_model="relayvsr", relayvsr_repo=str(repo), relayvsr_fast="auto")
+    assert _upscale_settings(config)["fast"] is True
 
 
 def test_a_worker_upscale_writer_offers_its_gpu_turn_and_holds_it_while_the_worker_runs():
@@ -297,20 +325,22 @@ def test_relayvsr_is_told_what_the_restoration_still_takes_when_a_video_begins(t
     assert pipeline._session.upscale_worker.kwargs["kv_cache"] == "auto"
 
 
-def _relayvsr_checkout(tmp_path, *, streaming):
+def _relayvsr_checkout(tmp_path, *, streaming, fast=False):
     session = tmp_path / "refvsr_inference" / "runtime" / "session.py"
     session.parent.mkdir(parents=True)
     session.write_text(f"def build_stream({'*, wan_offload=False' if streaming else ''}): ...\n", encoding="utf-8")
+    if fast:
+        (tmp_path / "refvsr_inference" / "cli.py").write_text('\nFAST = {"wan_weights": "int8"}\n', encoding="utf-8")
     return tmp_path
 
 
-def _wan_offload(tmp_path, *, gib=16, free_gib=32, streaming=True, capability=(12, 0), device="cuda", **config):
+def _wan_offload(tmp_path, *, gib=16, free_gib=32, streaming=True, fast=False, capability=(12, 0), device="cuda", **config):
     from types import SimpleNamespace
 
     from factories import session_config
     from jasna.session_factory import relayvsr_wan_offload
 
-    repo = _relayvsr_checkout(tmp_path, streaming=streaming)
+    repo = _relayvsr_checkout(tmp_path, streaming=streaming, fast=fast)
     with _gpu_bytes(gib), patch("torch.cuda.get_device_capability", return_value=capability), \
             patch("psutil.virtual_memory", return_value=SimpleNamespace(available=free_gib << 30)):
         return relayvsr_wan_offload(session_config(upscale_model="relayvsr", **config), torch.device(device), repo)
@@ -326,6 +356,9 @@ def _wan_offload(tmp_path, *, gib=16, free_gib=32, streaming=True, capability=(1
         ({"free_gib": 9}, True),
         ({"free_gib": 16, "relayvsr_wan_weights": "bf16"}, False),  # 8.1 GiB
         ({"free_gib": 16, "capability": (8, 6)}, False),  # no FP8 on this GPU: the weights run as bf16
+        # The INT8 weights of --relayvsr-fast lock 4.1 GiB whatever the GPU and --relayvsr-wan-weights.
+        ({"free_gib": 9, "capability": (8, 6), "relayvsr_wan_weights": "bf16", "relayvsr_fast": "on", "fast": True}, True),
+        ({"free_gib": 9, "capability": (8, 6), "relayvsr_fast": "auto"}, False),  # a checkout without them: bf16
         ({"device": "cpu"}, False),
         ({"relayvsr_wan_offload": "off"}, False),
         ({"relayvsr_wan_offload": "on", "gib": 24, "free_gib": 2}, True),
@@ -351,6 +384,18 @@ def test_forced_weight_streaming_is_checked_before_the_restoration_runs(tmp_path
     with patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths):
         cli_modi.check_job_options(_job_args(*argv, "auto"), restoration_backend="basicvsrpp")
         with pytest.raises(RuntimeError, match="needs a RelayVSR checkout with weight streaming"):
+            cli_modi.check_job_options(_job_args(*argv, "on"), restoration_backend="basicvsrpp")
+
+
+def test_required_fast_options_are_checked_before_the_restoration_runs(tmp_path):
+    from jasna import cli_modi
+
+    repo = _relayvsr_checkout(tmp_path / "old", streaming=True)
+    paths = (repo, tmp_path / "py", tmp_path / "weights")
+    argv = ["--upscale", "relayvsr", "--relayvsr-repo", str(repo), "--relayvsr-fast"]
+    with patch("jasna.restorer.relayvsr_common.resolve_relayvsr_paths", return_value=paths):
+        cli_modi.check_job_options(_job_args(*argv, "auto"), restoration_backend="basicvsrpp")
+        with pytest.raises(RuntimeError, match="needs a RelayVSR checkout with the --fast options"):
             cli_modi.check_job_options(_job_args(*argv, "on"), restoration_backend="basicvsrpp")
 
 

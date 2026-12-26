@@ -60,9 +60,14 @@ class RelayvsrWorker:
         kv_cache: str = "auto",
         kv_cache_dtype: str = "native",
         wan_offload: bool = False,
+        fast: bool = False,
+        fast_required: bool = False,
         startup_timeout_s: float = DEFAULT_STARTUP_TIMEOUT_S,
         verbose: bool = False,
     ) -> None:
+        """``fast`` asks for RelayVSR's ``--fast`` options (INT8 inference and shared attention
+        windows; the frames differ slightly). A worker that cannot build its stream with them
+        falls back to ``wan_weights``, which is an error with ``fast_required``."""
         from jasna.restorer.relayvsr_common import relayvsr_checkpoints
         from jasna.restorer.worker_env import external_worker_env
 
@@ -82,6 +87,8 @@ class RelayvsrWorker:
         ]
         if wan_offload:
             cmd.append("--wan-offload")
+        if fast:
+            cmd.append("--fast")
         if verbose:
             cmd.append("--verbose")
 
@@ -91,6 +98,8 @@ class RelayvsrWorker:
 
         self._weights_dir = Path(weights_dir)
         self._wan_weights_requested = str(wan_weights)
+        self._fast_requested = bool(fast)
+        self._fast_required = bool(fast and fast_required)
         self._held: tuple | None = None
         self._broken = False
         self._closed = False
@@ -117,16 +126,31 @@ class RelayvsrWorker:
         if not header or header.get("status") != "ready":
             self._kill()
             raise RuntimeError(f"[relayvsr] worker failed to start: {header} (its traceback is on stderr)")
-        self._report_weights(header)
+        try:
+            self._report_weights(header)
+        except RuntimeError:
+            self._kill()
+            raise
 
     def _report_weights(self, header: dict) -> None:
         used = header.get("wan_weights")
         streamed, pinned = bool(header.get("wan_offload")), header.get("pinned")
-        held = (header.get("scale"), used, streamed, pinned)
+        fast = bool(header.get("fast"))
+        if self._fast_required and not fast:
+            raise RuntimeError(
+                "[relayvsr] --relayvsr-fast on: the worker could not build its stream with RelayVSR's --fast "
+                "options (its traceback is on stderr); --relayvsr-fast auto or off runs without them"
+            )
+        held = (header.get("scale"), used, streamed, pinned, fast)
         if held == self._held:
             return  # the same pair as for the video before
         self._held = held
-        if used != self._wan_weights_requested:
+        if self._fast_requested and not fast:
+            logger.warning(
+                "[relayvsr] RelayVSR's --fast options are not available in the worker (its traceback is on "
+                "stderr): the frames are made with the %s Wan weights instead", used,
+            )
+        if not fast and used != self._wan_weights_requested:
             logger.warning(
                 "[relayvsr] Wan weights run as %s, not %s (FP8 needs an RTX 40 series or newer GPU)",
                 used, self._wan_weights_requested,
@@ -137,8 +161,9 @@ class RelayvsrWorker:
                 "the frames are the same, the keyframes take about twice as long"
             )
         logger.info(
-            "[relayvsr] worker holds the %sx pair (Wan weights %s%s)",
+            "[relayvsr] worker holds the %sx pair (Wan weights %s%s%s)",
             header.get("scale"), used, ", streamed from host memory" if streamed else "",
+            ", with RelayVSR's --fast options" if fast else "",
         )
 
     def _read_header(self) -> dict | None:
@@ -200,8 +225,8 @@ class RelayvsrWorker:
         resp = self._answer()
         if resp.get("status") != "begin" or int(resp.get("scale", 0)) != int(scale):
             raise RuntimeError(f"[relayvsr] unexpected answer {resp} to the beginning of a {scale}x video")
+        self._report_weights(resp)  # raises with the worker left out of step: it waits for frames
         self._broken = False
-        self._report_weights(resp)
         self._frame = np.empty((height * scale, width * scale, 3), np.uint8)
         self._sent = self._received = 0
         self._streaming = True

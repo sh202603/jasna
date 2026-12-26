@@ -175,11 +175,11 @@ def test_command_carries_the_options(weights_dir, worker_script, monkeypatch):
     assert cmd[cmd.index("--window-size") + 1] == "32"
     assert cmd[cmd.index("--wan-weights") + 1] == "bf16"
     assert cmd[cmd.index("--kv-cache") + 1] == "cpu" and cmd[cmd.index("--kv-cache-dtype") + 1] == "int8"
-    assert "--wan-offload" not in cmd
+    assert "--wan-offload" not in cmd and "--fast" not in cmd
     assert "PYTHONPATH" not in seen["env"]
 
-    _worker(weights_dir, wan_offload=True).close()
-    assert "--wan-offload" in seen["cmd"]
+    _worker(weights_dir, wan_offload=True, fast=True).close()
+    assert "--wan-offload" in seen["cmd"] and "--fast" in seen["cmd"]
 
     _worker(weights_dir).close()
     assert seen["cmd"][seen["cmd"].index("--wan-checkpoint") + 1] == str(weights_dir / "wan_x2.safetensors")
@@ -193,6 +193,16 @@ def test_fp8_fallback_is_reported(weights_dir, worker_script, monkeypatch, caplo
     with caplog.at_level("WARNING", logger=relayvsr.__name__):
         _worker(weights_dir).close()
     assert "run as bf16, not fp8" in caplog.text
+
+
+def test_a_worker_from_before_the_fast_options_is_reported(weights_dir, worker_script, caplog):
+    # The stand-in worker knows no "fast" in its state, like a worker script from before the option.
+    with caplog.at_level("WARNING", logger=relayvsr.__name__):
+        _worker(weights_dir, fast=True).close()
+    assert "--fast options are not available in the worker" in caplog.text and "fp8 Wan weights" in caplog.text
+
+    with pytest.raises(RuntimeError, match="--relayvsr-fast on"):
+        _worker(weights_dir, fast=True, fast_required=True)
 
 
 def test_weights_streamed_from_pageable_memory_are_reported(weights_dir, worker_script, monkeypatch, caplog):
@@ -300,6 +310,21 @@ def test_checkout_without_build_stream_names_the_fork(tmp_path):
     repo = _checkout(tmp_path, session="# upstream\n")
     with pytest.raises(RuntimeError, match="sh202603/RelayVSR"):
         relayvsr_common.resolve_relayvsr_paths(str(repo), "", "")
+
+
+def test_the_fast_options_are_read_off_the_checkout(tmp_path):
+    old = _checkout(tmp_path / "old")
+    new = _checkout(tmp_path / "new")
+    (new / "refvsr_inference" / "cli.py").write_text(
+        'import argparse\n\nFAST = {\n    "wan_weights": "int8",\n}\n', encoding="utf-8"
+    )
+
+    assert not relayvsr_common.supports_fast(old) and relayvsr_common.supports_fast(new)
+    assert [relayvsr_common.fast_in_use(mode, new) for mode in relayvsr_common.FAST_MODES] == [True, True, False]
+    assert not relayvsr_common.fast_in_use("auto", old)
+    assert not relayvsr_common.fast_in_use("off", "")  # no checkout is read for it
+    with pytest.raises(RuntimeError, match="--relayvsr-fast on needs a RelayVSR checkout with the --fast options"):
+        relayvsr_common.fast_in_use("on", old)
 
 
 def test_weight_streaming_is_read_off_the_checkout(tmp_path):

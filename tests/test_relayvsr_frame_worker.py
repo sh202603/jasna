@@ -34,6 +34,16 @@ _FAKE_STREAMING = textwrap.dedent(
     """
 )
 
+# RelayVSR's ``--fast`` list (a short one); FAKE_FAST=absent is a checkout from before it.
+_FAKE_CLI = textwrap.dedent(
+    """
+    import os
+
+    if os.environ.get("FAKE_FAST") != "absent":
+        FAST = {"wan_weights": "int8", "wan_attention": "int8", "flash_overlap": "reuse"}
+    """
+)
+
 _FAKE_SESSION = textwrap.dedent(
     """
     import os, sys
@@ -98,8 +108,13 @@ _FAKE_SESSION = textwrap.dedent(
 
     def build_stream(wan, flash, *, device, dtype, window_size, seed, kv_cache, kv_cache_dtype, wan_weights, **extra):
         assert (dtype, seed) == ("bf16", 42)
+        fast = {name: extra.pop(name) for name in ("wan_attention", "flash_overlap") if name in extra}
         # A checkout from before weight streaming must never be handed the argument.
         assert extra in ({}, {"wan_offload": True}), extra
+        if fast:  # all of the list or none of it, and its weights in place of the ones asked for
+            assert (fast, wan_weights) == ({"wan_attention": "int8", "flash_overlap": "reuse"}, "int8")
+            if os.environ.get("FAKE_FAST") == "broken":
+                raise RuntimeError("no INT8 kernels on this card")
         print("this print must not reach the wire")
         scale = 2 if os.path.basename(wan) == "wan_x2.safetensors" else 4
         assert os.path.basename(flash) == ("flash_x2.safetensors" if scale == 2 else "flash.safetensors")
@@ -124,6 +139,7 @@ def site(tmp_path_factory):
     (package / "__init__.py").touch()
     (package / "streaming.py").write_text(_FAKE_STREAMING, encoding="utf-8")
     (package / "session.py").write_text(_FAKE_SESSION, encoding="utf-8")
+    (package.parent / "cli.py").write_text(_FAKE_CLI, encoding="utf-8")
     weights = root / "weights"
     weights.mkdir()
     for name in ("wan.safetensors", "flash.safetensors", "wan_x2.safetensors", "flash_x2.safetensors"):
@@ -213,7 +229,41 @@ def test_failure_inside_a_video_leaves_the_worker_for_the_next(worker):
 
 
 def test_weights_stay_on_the_gpu_unless_streaming_is_asked_for(worker):
-    assert worker._held == (2, "bf16", False, None)
+    assert worker._held == (2, "bf16", False, None, False)
+
+
+def test_fast_builds_the_stream_with_relayvsrs_own_list(site, caplog):
+    with caplog.at_level("INFO", logger=relayvsr.__name__):
+        worker = _spawn(site, fast=True, wan_offload=True)
+    try:
+        assert worker._held == (2, "int8", True, True, True)
+        assert "with RelayVSR's --fast options" in caplog.text
+        assert "run as int8" not in caplog.text  # not the FP8 fallback
+        _, at_end, restored = _video(worker, _frames(3))
+        assert (at_end, len(restored)) == (3, 3)
+        # The other factor's pair is built the same way.
+        _video(worker, _frames(3), scale=4)
+        assert worker._held == (4, "int8", True, True, True)
+    finally:
+        worker.close()
+
+
+@pytest.mark.parametrize("state", ["broken", "absent"])
+def test_a_stream_that_cannot_be_built_fast_is_built_with_the_weights_asked_for(site, caplog, state):
+    with caplog.at_level("WARNING", logger=relayvsr.__name__):
+        worker = _spawn(site, fast=True, env={"FAKE_FAST": state})
+    try:
+        assert worker._held == (2, "bf16", False, None, False)
+        assert "--fast options are not available" in caplog.text
+        _, at_end, restored = _video(worker, _frames(3))
+        assert (at_end, len(restored)) == (3, 3)
+    finally:
+        worker.close()
+
+
+def test_required_fast_is_an_error_where_the_stream_cannot_be_built_with_it(site):
+    with pytest.raises(RuntimeError, match="--relayvsr-fast on: the worker could not build its stream"):
+        _spawn(site, fast=True, fast_required=True, env={"FAKE_FAST": "broken"})
 
 
 @pytest.mark.parametrize(("lock", "pinned"), [("granted", True), ("refused", False)])
@@ -221,7 +271,7 @@ def test_streamed_weights_are_reported_with_the_state_of_their_host_memory(site,
     with caplog.at_level("INFO", logger=relayvsr.__name__):
         worker = _spawn(site, wan_offload=True, env={"FAKE_HOST_LOCK": lock})
     try:
-        assert worker._held == (2, "bf16", True, pinned)
+        assert worker._held == (2, "bf16", True, pinned, False)
         assert "streamed from host memory" in caplog.text
         assert ("pageable host memory" in caplog.text) == (not pinned)
         _, at_end, restored = _video(worker, _frames(3))
