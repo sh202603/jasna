@@ -120,7 +120,7 @@ RTX 5060 Ti で 1080p を 2160p にする場合、既定の設定で毎秒約 1.
 
 RelayVSR は jasna と別の torch（2.10、CUDA 12.8）に固定されているので、自分の venv で動かす。
 
-1. fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）を clone する。上流には jasna が使う `build_stream()` と 2 倍の重みの対応が無い。重みの先読み（`--relayvsr-wan-offload`）は 2026-12-06 の `d21ecae` 以降に入っているので、それより前の checkout は `git pull` で更新する。現在の先端は `3decc41`（2026-12-07）で、jasna から見た動作は `d21ecae` と同じである（「[fork の `3decc41` での実測](#fork-の-3decc41-での実測)」）。
+1. fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR)（`windows-support` ブランチ）を clone する。上流には jasna が使う `build_stream()` と 2 倍の重みの対応が無い。重みの先読み（`--relayvsr-wan-offload`）は 2026-12-06 の `d21ecae` 以降に入っているので、それより前の checkout は `git pull` で更新する。`3decc41`（2026-12-07）の jasna から見た動作は `d21ecae` と同じである（「[fork の `3decc41` での実測](#fork-の-3decc41-での実測)」）。現在の先端は `a2e5896`（2026-12-26）で、`--relayvsr-fast` が使う INT8 の設定はここから入っている（「[INT8 での高速化](#int8-での高速化--relayvsr-fast)」）。どの更新でも依存は変わっていないので、`uv sync` のやり直しは要らない。
 2. checkout の中で `uv sync --locked --extra cu128` を実行する。
 3. 重みを `weights/` に置く。倍率ごとに別の組で、使う倍率の組だけあればよい。
 
@@ -139,6 +139,7 @@ RelayVSR は jasna と別の torch（2.10、CUDA 12.8）に固定されている
 | `--relayvsr-kv-cache` | `auto` | `auto`、`gpu`、`cpu`。Wan の K/V キャッシュの置き場所。`auto` は、jasna が動画の開始後に使う VRAM を残して収まるときだけ GPU に置く。 |
 | `--relayvsr-kv-cache-dtype` | `native` | `native`、`int8`。`int8` はキャッシュを半分にし、出力がわずかに変わる。 |
 | `--relayvsr-wan-offload` | `auto` | `auto`、`on`、`off`。Wan の重みをホストメモリに置き、GPU へ先読みで送る（「[重みの先読み](#重みの先読み--relayvsr-wan-offload)」）。出力は変わらず、worker の VRAM が減る。 |
+| `--relayvsr-fast` | `off` | `auto`、`on`、`off`。RelayVSR の `--fast` の設定（INT8 の重みと attention など）で動かす（「[INT8 での高速化](#int8-での高速化--relayvsr-fast)」）。速くなり、出力がわずかに変わる。fork の `a2e5896` 以降が要る。 |
 
 ### RelayVSR の仕組み
 
@@ -335,7 +336,7 @@ Linux の同じ構成と同じ置き場所である。
 - **形式**：HEVC（NVENC は `cq=16`）で、ビットレートの上限は元動画のビットレートに連動させず、1 画素 1 フレームあたり 1 ビット（1080p の 30 fps で約 62 Mbit/s）にしてある。上の実測の素材では、動画 1 分あたり 45〜103 MB だった。
 - **置き場所と寿命**：ジョブの保存済みデータの中（`render/upscaled/`）に置き、ジョブが完了すると保存済みデータごと消える。`--working-directory` を指定していれば、その下になる。
 - **再開**：拡大が終わったあとで中断したジョブは、同じコマンドで中間ファイルを使い回して LTX から再開する。拡大の途中で中断した場合は、拡大を最初からやり直す。
-- **設定を変えたとき**：コーデックや CQ のような出力側の設定を変えても、中間ファイルと LTX の保存済みデータは使い回す。`--upscale-height`、`--upscale-strength`、`--relayvsr-window-size`、`--relayvsr-wan-weights`、`--relayvsr-kv-cache-dtype` を変えると保存済みデータと合わなくなり、破棄するかを尋ねる。
+- **設定を変えたとき**：コーデックや CQ のような出力側の設定を変えても、中間ファイルと LTX の保存済みデータは使い回す。`--upscale-height`、`--upscale-strength`、`--relayvsr-window-size`、`--relayvsr-wan-weights`、`--relayvsr-kv-cache-dtype` を変えるか、`--relayvsr-fast` が効くかどうかが変わると保存済みデータと合わなくなり、破棄するかを尋ねる。
 - **画質への影響**：復元されない部分も、中間ファイルと出力で 2 回エンコードされる。中間ファイルと出力（`cq=16`）の差は、復元されない領域の輝度で PSNR 50.1〜52.8 dB だった（上の 4 本、試作での計測）。
 
 ### `before` の制約
@@ -599,6 +600,78 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 
 利用者が、先読みで新しく通るようになった 2 つの出力（LTX で 1920×1080 を 3840×2160 にしたものと、768 px の window を `--secondary-restoration relayvsr` で描き直したもの）を目視し、問題は無いと判断した（2026-12-07）。
 
+## INT8 での高速化（`--relayvsr-fast`）
+
+RelayVSR の fork は、2026-12-26 の `a2e5896` で INT8 の推論と、attention の計算を減らす設定を追加した。
+`--relayvsr-fast` を有効にすると、worker は RelayVSR 自身の `--fast` と同じ設定の組で動く。
+`--upscale relayvsr` と `--secondary-restoration relayvsr` の両方に効く。
+出力がわずかに変わるので、既定は `off` である。
+
+| 値 | 動作 |
+|---|---|
+| `off`（既定） | 使わない。Wan の重みは `--relayvsr-wan-weights` に従う。 |
+| `auto` | checkout が対応していれば使う。対応していなければ `--relayvsr-wan-weights` の重みで動き、理由をログに出す。 |
+| `on` | 常に使う。checkout が対応していなければ起動時にエラーになる。 |
+
+`--fast` が表す設定は次の 4 つである。
+worker は RelayVSR の `refvsr_inference.cli.FAST` をそのまま読むので、中身は checkout の版に従う。
+
+- Wan と Flash の線形層を INT8 の重みで計算する。
+- 空間 attention の query と key を INT8 にする。
+- 近くのトークンが attention の窓を 1 つ共有する。
+- 2 つの window が共有するフレームを 1 回だけデコードする。
+
+挙動は次のとおりである。
+
+- **重みの優先順**：有効なとき、Wan の重みは INT8 になり、`--relayvsr-wan-weights` は使われない。使えないときは `--relayvsr-wan-weights`（既定 `fp8`）の重みになり、`fp8` が使えない GPU ではこれまでどおり `bf16` になる。
+- **worker が組めなかったとき**：checkout が対応していても、worker がモデルを読み込む段階で失敗することがある（カーネルがコンパイルできない、など）。`auto` では警告を出して `--relayvsr-wan-weights` の重みで読み直し、`on` ではエラーにする。動画の途中で失敗した場合は読み直さず、そのジョブのエラーになる。
+- **GPU の条件**：FP8 と違い、INT8 のカーネルに GPU の世代の条件は無い。ただし RTX 5080 以外では動かしていない。
+- **VRAM とホストメモリ**：先読みで固定するホストメモリは INT8 でも 4.05 GiB で、`fp8` と同じだった。K/V キャッシュは BF16 のままなので、`--relayvsr-kv-cache` と `--relayvsr-kv-cache-dtype` の働きは変わらない。
+- **保存済みデータ**：`--upscale-order before` では、この設定が効くかどうかが変わると、保存済みデータと合わなくなる（破棄するかを尋ねる）。`auto` は checkout に照らした結果で比べるので、中断の後で checkout を更新した場合も同じ扱いになる。
+- **設定タグ**：`--upscale relayvsr` の出力の設定タグには、指定した値（`auto`）でなく、実際に使ったかどうかを `fast` として書く。
+- **初回**：カーネルのコンパイルに数秒かかる。
+
+### `--relayvsr-fast` の実測
+
+Linux、RTX 5080 16 GB、2026-12-26、`0.13.2+modi`。
+入力は 640×480、29.97 fps、11,641 フレーム（388 秒）の 1 本である。
+LTX は kukkiri v1.1 の重みで、window は 512 px（97 個）、出力は HEVC の `cq=16` である。
+「変更前」は fork の `3decc41` を既定の設定（`fp8`）で、「fast」は `a2e5896` を `--relayvsr-fast on` で動かした。
+worker のほかの設定は既定値（`--relayvsr-window-size 16`、先読みあり）で、各ケースを 1 回ずつ測った。
+
+全画面の拡大（`--upscale relayvsr`）の結果は次のとおりである。
+「拡大を含む段」は、`before` では拡大の段、`after` では compose（window のデコード、合成、拡大、エンコード）を指す。
+括弧の中は worker が数えた速度である。
+
+| 出力 | `--upscale-order` | 変更前：拡大を含む段、全体 | fast：拡大を含む段、全体 | 段の時間の比 |
+|---|---|---|---|---|
+| 1280×960（2 倍） | `before` | 302.6 秒（39.0 fps）、623.9 秒 | 133.8 秒（89.8 fps）、442.1 秒 | 0.44 |
+| 1280×960（2 倍） | `after` | 378.0 秒（31.1 fps）、596.6 秒 | 208.8 秒（56.9 fps）、426.5 秒 | 0.55 |
+| 2560×1920（4 倍） | `before` | 1103.1 秒（10.6 fps）、1477.1 秒 | 409.8 秒（28.8 fps）、783.4 秒 | 0.37 |
+| 2560×1920（4 倍） | `after` | 1176.0 秒（10.0 fps）、1394.8 秒 | 484.0 秒（24.4 fps）、702.4 秒 | 0.41 |
+
+LTX の window の描き直し（`--secondary-restoration relayvsr`、出力は 640×480）の結果は次のとおりである。
+
+| | 変更前 | fast | 比 |
+|---|---|---|---|
+| compose（描き直しを含む） | 335.5 秒 | 232.0 秒 | 0.69 |
+| LTX 全体 | 548.5 秒 | 446.5 秒 | 0.81 |
+
+- **`after` の比が `before` より大きい理由**：`after` の compose には拡大のほかの処理が入っていて、その分は変わらない。`before` の compose は、2 倍で 85〜87 秒、4 倍で 131 秒だった。
+- **LTX のほかの段は変わらない**：scan、encode、denoise の時間は、同じ出力と順序の中で版による差が無かった（denoise は 147 秒前後）。例外は 2 倍の `before` の変更前で、LTX が 318.1 秒と、fast の 305.0 秒より 13 秒長い。計測全体の 1 本目だったためとみられ、表の「全体」にはこの差が入っている。
+- **VRAM**：GPU 全体のピークは LTX が決める。fast では 14.2〜14.3 GiB、変更前では 14.2〜15.4 GiB だった（15.4 GiB は 4 倍の `after` と window の描き直し）。`before` の拡大の段だけのピークは、2 倍で 5.8 GiB から 5.4 GiB、4 倍で 7.1 GiB から 6.9 GiB になった。`nvidia-smi` の 0.5 秒ポーリングの最大値で、デスクトップの常駐（0.9〜1.5 GiB）を含む。
+- **K/V キャッシュの置き場所**：2 倍は GPU、4 倍はホストメモリで、どちらの版でも同じだった。
+- **`a2e5896` を `--relayvsr-fast off` で動かした場合**：2 倍の `before` の拡大の段は 283.5 秒（41.7 fps）、`after` の compose は 360.5 秒で、`3decc41` より 5〜6% 短い。RelayVSR のコミットの説明では、既定の設定のフレームは変更前と同じである。jasna を通した出力同士は比べていない。
+- **出力の整合**：どの出力も 11,641 フレーム、音声 12,137 パケットで、入力と一致した。
+- **画質の指標**：jasna を通した出力では測っていない。RelayVSR の README は、720×480 の 450 フレーム 1 本を正解と比べた値として、2 倍で PSNR 31.96 dB、VMAF 80.2（既定の設定は 31.96 dB、79.7）、4 倍で 33.23 dB、77.2（既定の設定は 33.38 dB、78.0）を挙げている。
+- **目視**：利用者が、上の 2 つの表の出力 10 本（2 倍と 4 倍の `before` と `after`、window の描き直しの、変更前と fast）を見比べ、問題は無いと判断した（2026-12-26）。
+
+測っていないものは次のとおりである。
+
+- Windows と、RTX 5080 以外の GPU。
+- BasicVSR++ 一次との同居、768 px の window、1080p の入力。
+- `--relayvsr-wan-weights bf16`、`--relayvsr-kv-cache-dtype int8`、`--relayvsr-wan-offload off` との組み合わせ。
+
 ## 挙動と制約
 
 - `--upscale swiftvr` と `--upscale relayvsr` は `--frame-generation` と併用できない（起動時エラー）。4K の生成器と worker の同居を測っていないためで、必要なら `--restoration-model-name none` で 2 回に分けて実行する。
@@ -608,7 +681,7 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 
 ## 実装
 
-- `jasna/session_factory.py`：`worker_upscale_writer`（worker の起動と writer の組み立て）、`worker_upscale_ltx_warning`、`relayvsr_wan_offload`（先読みを使うかの判定）、`relayvsr_reserve_bytes`（K/V キャッシュの判定に渡す jasna の取り分）。`jasna/pipeline.py` の `_frame_writer` が出力段に入れる。
+- `jasna/session_factory.py`：`worker_upscale_writer`（worker の起動と writer の組み立て）、`worker_upscale_ltx_warning`、`relayvsr_wan_offload`（先読みを使うかの判定）、`relayvsr_fast`（`--relayvsr-fast` を checkout に照らした結果）、`relayvsr_reserve_bytes`（K/V キャッシュの判定に渡す jasna の取り分）。`jasna/pipeline.py` の `_frame_writer` が出力段に入れる。
 - `jasna/cli_modi.py`：`--upscale` の選択肢と `--upscale-swiftvr-*` の引数、起動時の検査（`_check_worker_upscale`）。
 - `jasna/upscale/first.py`：`--upscale-order before` の拡大（中間ファイルの作成、再利用、読み戻し）。`jasna/pipeline.py` の `_upscale_first` が呼び、`_run_ltx` が中間ファイルのフレームと scan 用の元動画のフレームを LTX に渡す。scan の読み込み元は `LtxSpan.scan_frames`（`jasna/ltx/spans.py`）、保存済みデータとの照合は `jasna/job_resume.py` にある。
 - `jasna/upscale/clip_writer.py`：`ClipUpscaler` プロトコルと `ClipUpscaleWriter`（窓、重なり、クロスフェード）。
@@ -617,5 +690,5 @@ K/V キャッシュの置き場所を `--relayvsr-kv-cache gpu` と `cpu` で明
 - `jasna/upscale/stream_writer.py`：`StreamUpscaler` プロトコルと `StreamUpscaleWriter`（遅れて出るフレームと pts の対応）。
 - `jasna/upscale/relayvsr.py`：`RelayvsrWorker`（worker の起動と wire）、`RelayvsrStreamUpscaler`。
 - `jasna/restorer/relayvsr_frame_worker.py`：RelayVSR venv で動く worker。動画のフレームを stdin から読むジェネレーターとして `stream.frames()` に渡す。wire の定義はこのファイルの冒頭にある。
-- `jasna/restorer/relayvsr_common.py`：`--relayvsr-*` のパスの検査、倍率ごとの重みの組、checkout が先読みに対応しているかの検査。
+- `jasna/restorer/relayvsr_common.py`：`--relayvsr-*` のパスの検査、倍率ごとの重みの組、checkout が先読みと `--fast` の設定に対応しているかの検査。
 - テスト：`tests/test_frame_upscale_modi.py`、`test_clip_upscale_writer.py`、`test_swiftvr_frame_worker.py`、`test_upscale_swiftvr.py`、`test_stream_upscale_writer.py`、`test_upscale_relayvsr.py`、`test_relayvsr_frame_worker.py`、`test_upscale_first_modi.py`（いずれも CPU）。

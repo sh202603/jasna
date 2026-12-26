@@ -159,9 +159,12 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
 1. Clone the fork [sh202603/RelayVSR](https://github.com/sh202603/RelayVSR) (branch
    `windows-support`). Upstream has neither the `build_stream()` jasna calls nor the 2x
    checkpoints. Weight streaming (`--relayvsr-wan-offload`) is in the fork since `d21ecae` of
-   2026-12-06: update an older checkout with `git pull`. The tip is now `3decc41` (2026-12-07),
-   which behaves like `d21ecae` as far as jasna is concerned
-   ([Measured with the fork at `3decc41`](#measured-with-the-fork-at-3decc41)).
+   2026-12-06: update an older checkout with `git pull`. `3decc41` (2026-12-07) behaves like
+   `d21ecae` as far as jasna is concerned
+   ([Measured with the fork at `3decc41`](#measured-with-the-fork-at-3decc41)). The tip is now
+   `a2e5896` (2026-12-26), which adds the INT8 settings `--relayvsr-fast` uses
+   ([INT8 inference](#int8-inference---relayvsr-fast)). None of these updates changed the
+   dependencies, so `uv sync` need not be run again.
 2. Run `uv sync --locked --extra cu128` in the checkout.
 3. Put the checkpoints into `weights/`. Each factor has its own pair; the pair of the factor you
    use is enough.
@@ -181,6 +184,7 @@ RelayVSR pins another torch than jasna (2.10, CUDA 12.8), so it runs in a venv o
 | `--relayvsr-kv-cache` | `auto` | `auto`, `gpu`, `cpu`. Where the Wan K/V cache lives. `auto` puts it on the GPU only when it fits beside the VRAM jasna takes after the video has begun. |
 | `--relayvsr-kv-cache-dtype` | `native` | `native`, `int8`. `int8` halves the cache and changes the output slightly. |
 | `--relayvsr-wan-offload` | `auto` | `auto`, `on`, `off`. Keeps the Wan weights in host memory and streams them to the GPU ahead of the computation ([Weight streaming](#weight-streaming---relayvsr-wan-offload)). The output is the same and the worker takes less VRAM. |
+| `--relayvsr-fast` | `off` | `auto`, `on`, `off`. Runs RelayVSR with the settings of its `--fast` (INT8 weights and attention, among others; [INT8 inference](#int8-inference---relayvsr-fast)). Faster, with slightly different frames. Needs the fork at `a2e5896` or later. |
 
 ### How RelayVSR runs
 
@@ -449,8 +453,9 @@ Linux. The user looked at the three outputs and found no problem.
   again from the start.
 - **Changed settings.** Changing output settings such as the codec or the CQ keeps the
   intermediate file and the saved LTX work. Changing `--upscale-height`, `--upscale-strength`,
-  `--relayvsr-window-size`, `--relayvsr-wan-weights` or `--relayvsr-kv-cache-dtype` no longer
-  matches the saved work, and jasna asks whether to discard it.
+  `--relayvsr-window-size`, `--relayvsr-wan-weights` or `--relayvsr-kv-cache-dtype`, or whether
+  `--relayvsr-fast` is in use, no longer matches the saved work, and jasna asks whether to discard
+  it.
 - **Effect on the picture.** The parts that are not restored are encoded twice, once in the
   intermediate file and once in the output. Between the intermediate file and the output
   (`cq=16`), the luma PSNR of the parts that were not restored was 50.1 to 52.8 dB (the four clips
@@ -833,6 +838,109 @@ The user looked at the two outputs that weight streaming made possible (LTX from
 3840x2160, and 768 px windows redrawn with `--secondary-restoration relayvsr`) and found nothing
 wrong (2026-12-07).
 
+## INT8 inference (`--relayvsr-fast`)
+
+Since `a2e5896` of 2026-12-26 the RelayVSR fork has INT8 inference and settings that cut the work
+of the attention. With `--relayvsr-fast` the worker runs with the settings RelayVSR's own `--fast`
+stands for. It applies to both `--upscale relayvsr` and `--secondary-restoration relayvsr`. The
+frames differ slightly, so the default is `off`.
+
+| Value | What it does |
+|---|---|
+| `off` (default) | Not used. The Wan weights follow `--relayvsr-wan-weights`. |
+| `auto` | Used where the checkout has the settings. Elsewhere the worker runs with the weights of `--relayvsr-wan-weights` and the log says why. |
+| `on` | Always used. A checkout without the settings is a startup error. |
+
+`--fast` stands for the four settings below. The worker reads RelayVSR's
+`refvsr_inference.cli.FAST` as it is, so the list follows the revision of the checkout.
+
+- The linear layers of Wan and Flash compute with INT8 weights.
+- The queries and keys of the spatial attention are INT8.
+- Nearby tokens share one attention window.
+- The frame two windows share is decoded once.
+
+How it behaves:
+
+- **Order of the weights.** With the settings in use the Wan weights are INT8 and
+  `--relayvsr-wan-weights` is not used. Where they cannot be used the weights are those of
+  `--relayvsr-wan-weights` (default `fp8`), and `bf16` on a GPU without FP8, as before.
+- **When the worker cannot load with them.** Even with a checkout that has the settings, the
+  worker can fail while it loads the models (a kernel that does not compile, for example). With
+  `auto` it warns and loads again with the weights of `--relayvsr-wan-weights`; with `on` this is
+  an error. A failure in the middle of a video is not retried: the job fails.
+- **GPU.** Unlike FP8, the INT8 kernels do not ask for a GPU generation. They have only been run
+  on an RTX 5080.
+- **VRAM and host memory.** Weight streaming locks 4.05 GiB of host memory with INT8 too, the same
+  as with `fp8`. The K/V cache stays BF16, so `--relayvsr-kv-cache` and
+  `--relayvsr-kv-cache-dtype` work as before.
+- **Saved work.** With `--upscale-order before`, saved work no longer matches when the settings
+  go into or out of use, and jasna asks whether to discard it. `auto` is compared by what the
+  checkout gives, so a checkout updated after an interruption is treated the same way.
+- **Settings tag.** The settings tag of a `--upscale relayvsr` output records as `fast` whether
+  the settings were used, not the value given (`auto`).
+- **First run.** Compiling the kernels takes several seconds.
+
+### `--relayvsr-fast` measured
+
+Linux, RTX 5080 16 GB, 2026-12-26, `0.13.2+modi`. The input is one clip of 640×480 at 29.97 fps
+with 11,641 frames (388 seconds). LTX runs with the kukkiri v1.1 weights and 512 px windows (97 of
+them), and the output is HEVC at `cq=16`. "Before" is the fork at `3decc41` with the default
+settings (`fp8`); "fast" is `a2e5896` with `--relayvsr-fast on`. The other worker settings are the
+defaults (`--relayvsr-window-size 16`, weight streaming on), and each case ran once.
+
+Whole-frame upscaling (`--upscale relayvsr`). "The stage with the upscale" is the upscale stage
+for `before` and the compose pass (decoding the windows, compositing, upscaling and encoding) for
+`after`. The speed in parentheses is the worker's own count.
+
+| Output | `--upscale-order` | Before: stage with the upscale, whole job | Fast: stage with the upscale, whole job | Stage time ratio |
+|---|---|---|---|---|
+| 1280×960 (2x) | `before` | 302.6 s (39.0 fps), 623.9 s | 133.8 s (89.8 fps), 442.1 s | 0.44 |
+| 1280×960 (2x) | `after` | 378.0 s (31.1 fps), 596.6 s | 208.8 s (56.9 fps), 426.5 s | 0.55 |
+| 2560×1920 (4x) | `before` | 1103.1 s (10.6 fps), 1477.1 s | 409.8 s (28.8 fps), 783.4 s | 0.37 |
+| 2560×1920 (4x) | `after` | 1176.0 s (10.0 fps), 1394.8 s | 484.0 s (24.4 fps), 702.4 s | 0.41 |
+
+Redrawing the LTX windows (`--secondary-restoration relayvsr`, 640×480 output):
+
+| | Before | Fast | Ratio |
+|---|---|---|---|
+| Compose pass (with the redraw) | 335.5 s | 232.0 s | 0.69 |
+| LTX as a whole | 548.5 s | 446.5 s | 0.81 |
+
+- **Why the ratio of `after` is higher than that of `before`.** The compose pass of `after` holds
+  more than the upscale, and that part does not change. The compose pass of `before` took 85 to
+  87 seconds at 2x and 131 seconds at 4x.
+- **The other LTX stages do not change.** For the same output and order, the scan, the encode and
+  the denoise took the same time with both revisions (the denoise about 147 seconds). The
+  exception is "before" at 2x with `--upscale-order before`, where LTX took 318.1 seconds, 13
+  seconds more than the 305.0 seconds of "fast". It was the first run of the whole measurement,
+  which is the likely reason, and the difference is part of the "whole job" column.
+- **VRAM.** LTX sets the peak of the whole GPU: 14.2 to 14.3 GiB with "fast" and 14.2 to 15.4 GiB
+  with "before" (15.4 GiB for 4x with `after` and for the window redraw). The peak during the
+  upscale stage of `before` went from 5.8 to 5.4 GiB at 2x and from 7.1 to 6.9 GiB at 4x. These
+  are the maxima of `nvidia-smi` polled every 0.5 seconds and include the desktop (0.9 to
+  1.5 GiB).
+- **Place of the K/V cache.** The GPU at 2x and host memory at 4x, with both revisions.
+- **`a2e5896` with `--relayvsr-fast off`.** At 2x the upscale stage of `before` took 283.5 seconds
+  (41.7 fps) and the compose pass of `after` 360.5 seconds, 5 to 6% less than with `3decc41`.
+  RelayVSR's commit message says the frames of the default settings are the same as before; the
+  outputs through jasna were not compared.
+- **The outputs are complete.** Every output has 11,641 frames and 12,137 audio packets, like the
+  input.
+- **Quality metrics.** Not measured on outputs through jasna. RelayVSR's README gives, for one
+  720×480 clip of 450 frames against its ground truth, a PSNR of 31.96 dB and a VMAF of 80.2 at
+  2x (31.96 dB and 79.7 with the default settings), and 33.23 dB and 77.2 at 4x (33.38 dB and
+  78.0).
+- **By eye.** The user compared the ten outputs of the two tables above ("before" and "fast" at
+  2x and 4x with `before` and with `after`, and for the window redraw) and found no problem
+  (2026-12-26).
+
+Not measured:
+
+- Windows, and GPUs other than the RTX 5080.
+- Beside a BasicVSR++ primary, 768 px windows, 1080p input.
+- With `--relayvsr-wan-weights bf16`, `--relayvsr-kv-cache-dtype int8` or
+  `--relayvsr-wan-offload off`.
+
 ## Behavior and limits
 
 - `--upscale swiftvr` and `--upscale relayvsr` cannot be combined with `--frame-generation`
@@ -850,7 +958,8 @@ wrong (2026-12-07).
 ## Implementation
 
 - `jasna/session_factory.py`: `worker_upscale_writer` (spawning the worker, building the writer),
-  `worker_upscale_ltx_warning`, `relayvsr_wan_offload` (whether the weights are streamed) and
+  `worker_upscale_ltx_warning`, `relayvsr_wan_offload` (whether the weights are streamed),
+  `relayvsr_fast` (`--relayvsr-fast` resolved against the checkout) and
   `relayvsr_reserve_bytes` (what jasna expects to take, for the place of the K/V cache).
   `_frame_writer` in `jasna/pipeline.py` puts the writer at the output.
 - `jasna/cli_modi.py`: the `--upscale` choices, the `--upscale-swiftvr-*` arguments and the
@@ -875,7 +984,8 @@ wrong (2026-12-07).
   video's frames to `stream.frames()` as a generator that reads stdin; the wire is defined at the
   top of the file.
 - `jasna/restorer/relayvsr_common.py`: the checks of the `--relayvsr-*` paths, the pair of
-  checkpoints of each factor and whether the checkout has weight streaming.
+  checkpoints of each factor and whether the checkout has weight streaming and the `--fast`
+  settings.
 - Tests: `tests/test_frame_upscale_modi.py`, `test_clip_upscale_writer.py`,
   `test_swiftvr_frame_worker.py`, `test_upscale_swiftvr.py`, `test_stream_upscale_writer.py`,
   `test_upscale_relayvsr.py`, `test_relayvsr_frame_worker.py`, `test_upscale_first_modi.py`
