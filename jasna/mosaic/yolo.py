@@ -349,12 +349,18 @@ class YoloMosaicDetectionModel:
             end2end=bool(self.end2end),
         )
 
+        # +modi: the boxes and masks are worked out at the size of the frames given, and the boxes
+        # are scaled to ``target_hw`` last: ``--upscale-order before`` detects on the source's
+        # frames for the upscaled video. Without this the boxes of the frames' size were placed
+        # in ``target_hw`` as they were. Nothing changes when the two sizes are the same.
         out_h, out_w = (int(target_hw[0]), int(target_hw[1]))
-        mask_h, mask_w = _mask_hw_for_frame((out_h, out_w))
+        frame_h, frame_w = (int(frames_uint8_bchw.shape[-2]), int(frames_uint8_bchw.shape[-1]))
+        to_target = (out_w / frame_w, out_h / frame_h, out_w / frame_w, out_h / frame_h)
+        mask_h, mask_w = _mask_hw_for_frame((frame_h, frame_w))
         empty_masks = self._get_empty_masks(mask_h, mask_w)
 
-        scale_x = float(mask_w) / float(out_w)
-        scale_y = float(mask_h) / float(out_h)
+        scale_x = float(mask_w) / float(frame_w)
+        scale_y = float(mask_h) / float(frame_h)
         img_shape = x.shape[2:]
 
         boxes_list: list[np.ndarray] = []
@@ -366,7 +372,7 @@ class YoloMosaicDetectionModel:
                 masks_list.append(empty_masks)
                 continue
 
-            boxes = ops.scale_boxes(img_shape, pred[:, :4], (out_h, out_w), ratio_pad=ratio_pad)
+            boxes = ops.scale_boxes(img_shape, pred[:, :4], (frame_h, frame_w), ratio_pad=ratio_pad)
 
             boxes_target = boxes.new_empty(boxes.shape)
             boxes_target[:, 0] = boxes[:, 0] * scale_x
@@ -379,7 +385,9 @@ class YoloMosaicDetectionModel:
 
             keep = masks.flatten(1).any(dim=1)
             if keep.any():
-                boxes_list.append(boxes[keep].to(device="cpu", dtype=torch.float32).numpy())
+                boxes_list.append(
+                    (boxes[keep] * boxes.new_tensor(to_target)).to(device="cpu", dtype=torch.float32).numpy()
+                )
                 masks_list.append(masks[keep])
             else:
                 boxes_list.append(np.zeros((0, 4), dtype=np.float32))

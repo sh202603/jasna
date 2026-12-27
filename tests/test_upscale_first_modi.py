@@ -14,6 +14,8 @@ import pytest
 import torch
 
 import test_ltx_restore as ltx_tests
+import test_yolo_call as yolo_tests
+from conftest import requires_nvidia
 from factories import make_pipeline, session_config, video_metadata
 from jasna import cli_modi
 from jasna.accelerator import AcceleratorVendor
@@ -508,3 +510,24 @@ def test_the_scan_detects_on_its_own_frames_and_the_restoration_reads_the_others
     restored = [pts // 10 for pts, tracks in writer.frames if tracks]
     assert restored == list(range(2, 10))
     assert len(writer.frames) == 12
+
+
+@requires_nvidia
+@pytest.mark.usefixtures("nvidia_vendor")
+def test_the_yolo_detector_places_what_it_finds_on_smaller_frames_in_the_target_size():
+    """The scan gives the detector the source's frames and asks for regions of the upscaled size.
+    The YOLO detector used to answer in the size of the frames, so every region sat in the top
+    left of the upscaled frame at half its size and the mosaics stayed."""
+    import numpy as np
+
+    model, runner = yolo_tests._build_yolo_model(batch_size=1, imgsz=640)
+    runner.infer.return_value = {"pred": yolo_tests._centered_detection(), "proto": torch.ones(1, 32, 160, 160)}
+    frames = torch.randint(0, 256, (1, 3, 480, 640), dtype=torch.uint8, device="cuda:0")
+
+    same = model(frames, target_hw=(480, 640))
+    doubled = model(frames, target_hw=(960, 1280))
+
+    np.testing.assert_allclose(same.boxes_xyxy[0], [yolo_tests._CENTERED_BOX_IN_480x640], atol=1.0)
+    np.testing.assert_allclose(doubled.boxes_xyxy[0], 2 * same.boxes_xyxy[0], atol=1e-3)
+    # A mask covers the whole frame in its own grid, so it is the same one for both sizes.
+    assert torch.equal(doubled.masks[0], same.masks[0])
