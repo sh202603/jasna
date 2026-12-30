@@ -335,7 +335,8 @@ Windows:
 
 - **Every pixel is replaced by a generated one.** The untreated parts (faces, the background) are redrawn as well. The output is generated content, not the original content brought back.
 - **Frame size**: the frame is not scaled. It is padded on the bottom and right to an LTX canvas: 1280x720 becomes 1280x736, 960x720 becomes 1024x736 and 640x480 becomes 768x480. The padding is cut off again, so the output has the resolution of the input.
-- **Checked up to 720p** (on a 16 GB GPU). A larger video gets a warning and the job goes on; it stops with an out of memory error if the GPU cannot hold it. 1920x1080 was not run. By estimate, one window's decode alone takes about 20 GB of VRAM.
+- **Videos above 720p**: up to the 1280x736 canvas, a 16 GB GPU encodes and decodes a window in one pass. A larger video gets a warning and the job goes on. On a GPU whose VRAM does not hold a window in one pass, the encode and the decode run 16 frames at a time and fewer transformer blocks stay resident in VRAM. 1920x1080 ran to the end on a 16 GB GPU, at about 3 times the time per frame of 1280x720 (see the table below). Videos above 1920x1080 were not run.
+- **Chunks that follow the free VRAM**: before a window is encoded or decoded, jasna reads the free GPU memory and chooses between one pass and chunks of 16 frames in time. A whole frame at 1280x720 takes 8.6 GiB for one window's decode, which leaves little room on a 16 GB card. If another program (a browser, for example) takes VRAM during the compose pass, the windows from then on are computed in chunks and the job goes on (see Known limits). If it stops even so, running the same command again does only the compose pass over, from the saved windows.
 - **Scene cuts**: every scene is one track. No window crosses a cut, so no frame of the scene before is mixed in.
 - **Videos above 30 fps**: as in the ordinary LTX path, a 59.94 fps video is thinned to 29.97 fps by default (the output is 29.97 fps as well).
 - **Cannot be combined with**: a restoration model other than LTX, `--secondary-restoration`, `--ltx-large-canvas`, `--segments auto`, `--upscale-order before`, a VR video (two views side by side). Each stops with an error. `--segments` with ranges works.
@@ -344,7 +345,7 @@ Windows:
 - **Speed test**: the first time jasna processes a long video (2090 frames or more), it runs an LTX speed test first. Whole-frame restoration keeps a record of its own per canvas size, so the test runs once for that size even when the ordinary runs have a record (26 seconds at 960x720). The record of the ordinary runs is not changed.
 - **`--upscale` (after the restoration), `--frame-generation`, `--ltx-fast`, the diffusion VAE and `--ltx-trial`** are not refused together with it, but were not run.
 
-**Time and VRAM** (Linux, RTX 5080 16 GB, INT8 `kiyo-ltx-v1.2`, 2026-12-20):
+**Time and VRAM** (Linux, RTX 5080 16 GB, INT8 `kiyo-ltx-v1.2`, 2026-12-20; the rows of 30,509 frames and of 1920x1080 are from 2026-12-30):
 
 | Input | Canvas | Frames (windows) | Whole job | Encode (s / window) | Denoise (s / window-step) | Decode (s / window) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -353,11 +354,19 @@ Windows:
 | 1280x720, 59.94 fps (1529 frames thinned to 765) | 1280x736 | 765 (8) | 106 s | 1.77 | 4.31 | 2.62 |
 | 960x720, 30 fps, 10 scene cuts | 1024x736 | 2869 (34) | 315 s (with the 26 s speed test) | 1.41 | 3.13 | 2.09 |
 | 640x480, 24 fps | 768x480 | 359 (4) | 24 s | 0.69 | 1.20 | 1.04 |
+| 1280x720, 30 fps, 17 minutes | 1280x736 | 30,509 (295) | 3,904 s | 1.77 | 4.36 | 2.64 |
+| 1920x1080, 30 fps | 1920x1088 | 602 (6) | 250 s | 5.47 | 14.68 | 7.12 |
+| 1920x1080, 30 fps, 17 minutes | 1920x1088 | 31,446 (303) | 13,066 s (with 100 s of speed test) | 5.51 | 15.00 | 7.14 |
 
 Denoise on the 512 px canvas takes 0.82 s per window-step, so a whole 1280x720 frame takes about 5 times as long per window.
 The whole card's peak VRAM (the value in jasna's log) was 13.8 to 15.5 GB, close to the card's total (15.5 GB).
 38 to 41 of the 48 blocks were resident.
 There was no out of memory error and no retried allocation.
+
+In the two 1920x1080 rows every window was encoded and decoded 16 frames at a time, and 32 of the 48 blocks were resident.
+The process's peak VRAM was 14.2 GiB and the whole card's 15.9 GiB.
+In the run of 31,446 frames the GPU refused the memory of one window's encode once, and the job went on with 16 frames at a time.
+A frame took 0.42 s, about 3.2 times the 0.13 s of the 17 minute video at 1280x720.
 
 ## What the conversion does
 
@@ -385,7 +394,7 @@ The three runtime changes leave the behaviour with upstream's model files as it 
 
 - **`position_fps`** (`jasna/ltx/sampler.py`, `jasna/ltx/transformer.py`): when the model file's metadata has `position_fps`, the temporal positions use that frame rate; without it they use upstream's 24. The key is this fork's own.
 - **Settings tag** (`jasna/settings_tag.py`, `jasna/ltx/model_files.py`): the converted file sits under the file name of upstream's 2-step model, so the `weights` key of the settings tag in the output cannot tell it from upstream's weights. The converter writes where the file came from as the `converted_from` metadata; when the runtime finds it, the tag carries it as `weights_source` in place of `weights_release` (the name of upstream's release). Examples: `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"` for v1, `"weights_source":"kukkiri ltx-2.5-22b-distilled-transformer-int8.safetensors + kiyo-ltx-v1.1-lora.safetensors (plain int8 + LoRA -> ConvRot int8)"` for v1.1 (for v1.2 the LoRA's name there is `kiyo-ltx-v1.2-lora.safetensors`).
-- **Conv VAE** (`jasna/models/ltx_vae/conv_video_decoder.py`, `loader.py`): for a `CausalVideoAutoencoder` config the existing encoder is used, and the decoder is a convolutional one ported from ltx-core. It decodes a whole window in one pass. On GPUs that run it in bf16 (SM 8.0 and later) it is compiled with `torch.compile` for fixed shapes, as the encoder is. The first decode pays for the compile (a little over ten seconds on an RTX 5080); the result stays in torch's compile cache, so in later runs the first decode takes 2 to 3 s. GPUs that run it in fp32 (before SM 8.0) do not compile it.
+- **Conv VAE** (`jasna/models/ltx_vae/conv_video_decoder.py`, `loader.py`): for a `CausalVideoAutoencoder` config the existing encoder is used, and the decoder is a convolutional one ported from ltx-core. It decodes a whole window in one pass when the free GPU memory holds that, and in time chunks when it does not (see Known limits). On GPUs that run it in bf16 (SM 8.0 and later) it is compiled with `torch.compile` for fixed shapes, as the encoder is. The first decode pays for the compile (a little over ten seconds on an RTX 5080); the result stays in torch's compile cache, so in later runs the first decode takes 2 to 3 s. GPUs that run it in fp32 (before SM 8.0) do not compile it. The decode in chunks is not compiled.
 
 ## Status
 
@@ -409,7 +418,21 @@ The three runtime changes leave the behaviour with upstream's model files as it 
 
 - **Not in a frozen build.** Only a development install reads plaintext model files.
 - **The NVFP4 file is rounded to nearest, without calibration.** How upstream makes its NVFP4 files is not public, so the quality of `--ltx-fast` here says nothing about upstream's.
-- **The conv decoder does not split a window.** It has neither the tiling nor the retry after an out-of-memory error that the diffusion decoder has. A 16 GB GPU had room for the 768 px canvas; smaller GPUs have not been checked.
+- **The conv decoder has no tiling.** It does not split a window in space, only in time. Before a decode it reads the free GPU memory: if the estimate for the whole window fits (85 B per pixel of one output frame), it decodes in one pass, and if not, layer by layer, 16 frames at a time. When the estimate for 16 frames does not fit either, it goes down to 8, 4 and 2 frames. When the GPU refuses the memory, it goes down the same steps and tries again. If 2 frames at a time are still too much, the job stops with an out of memory error.
+  - The pixels match the one pass up to rounding. For a 1280x736 window (bf16) they were 58 to 59 dB and at most 2 of 255 from the uncompiled one pass; the compiled and the uncompiled one pass are 54.8 dB and at most 3 apart.
+  - Peak memory (without the 0.8 GiB of weights) and time of the decode of a window of 121 frames (RTX 5080):
+
+    | Canvas | One pass | 16 frames at a time | 8 frames at a time | 2 frames at a time |
+    | --- | ---: | ---: | ---: | ---: |
+    | 1280x736 | 8.6 GiB, 2.5 s | 3.0 GiB, 3.1 s | 2.5 GiB, 3.3 s | 2.0 GiB, 4.4 s |
+    | 1920x1088 | does not fit a 16 GB GPU | 6.7 GiB, 7.0 s | 5.5 GiB, 7.4 s | 4.5 GiB, 10.2 s |
+
+  - After a refusal, windows of the same size are decoded in chunks from the start until more memory is free than at that time.
+  - Checked on Linux (RTX 5080). On a 16 GB GPU the 768 px canvas and the 1280x736 canvas had room for the one pass, and every window of the 1920x1088 canvas was decoded 16 frames at a time. On the 1280x736 canvas, when another process took 2.9 GiB of VRAM as the compose pass started, the one pass of the first window was refused, and the job went on at 16 frames at a time from that window and finished (13 windows, 3.2 s a window). GPUs smaller than 16 GB have not been checked.
+- **The encode of a window follows the free VRAM as well** (`jasna/models/ltx_vae/window_encode_modi.py`). Before an encode it reads the free GPU memory: if the estimate for the whole window fits (640 MiB plus 63 B per pixel of one input frame), it encodes in one pass, and if not, 16 frames at a time (the encoder looks only at earlier frames, so every layer carries the last 2 frames of the chunk before). When the GPU refuses the memory, it tries again with 16 and then 8 frames. This applies to every LTX job, but the estimates for a window of the 512 px and the 768 px canvas are 2.5 GiB and 4.8 GiB, so those are split only when less than that is free.
+  - Peak memory (without the weights) and time of the encode of a window of 121 frames: at 1280x736, 6.4 GiB and 1.8 s in one pass, 2.3 GiB and 2.5 s at 16 frames at a time; at 1920x1088, 5.1 GiB and 5.5 s at 16 frames at a time (RTX 5080).
+  - For a 1280x736 window, the latents of the encode at 16 frames at a time and of the compiled one pass differed by 0.005 on average (the latent's root mean square is 0.97). That difference comes from compiling: against the uncompiled one pass, the compiled one pass differed by 0.005 on average and the encode at 16 frames at a time by 0.0003.
+  - The encoder of GPUs that run it in fp32, and devices other than CUDA, work as before.
 - **The window is longer than in training.** kukkiri trains on 97-frame clips, jasna runs 121-frame windows. Stills showed no defects; the effect over time has not been examined.
 - **A second quantization error.** The published weights are INT8 already, so the converted ones carry the rounding of both. [Converting from the bf16 base](#5-converting-from-the-bf16-base) avoids it.
 

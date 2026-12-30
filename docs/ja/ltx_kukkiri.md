@@ -329,7 +329,8 @@ Windows:
 
 - **すべての画素が生成した画素に置き換わります。** 加工の無い部分（顔や背景）も描き直されます。出力は生成物で、元の内容を取り戻したものではありません。
 - **フレームの大きさ**: フレームは縮小せず、下と右を補って LTX の canvas に載せます。1280x720 は 1280x736、960x720 は 1024x736、640x480 は 768x480 になります。補った部分は出力で切り落とすので、出力の解像度は入力と同じです。
-- **確認した解像度は 720p までです**（16 GB の GPU）。それより大きい動画は、警告を出して処理を続けます。VRAM が足りなければ、メモリ不足のエラーで止まります。1920x1080 は実行していません。見積もりでは、window 1 つの decode だけで約 20 GB の VRAM が要ります。
+- **720p を超える動画**: 1280x736 の canvas までは、16 GB の GPU で window を 1 回で encode、decode できます。それより大きい動画は、警告を出して処理を続けます。VRAM に window が 1 回で収まらない GPU では、encode と decode を 16 フレームずつに分けて計算し、VRAM に常駐させる transformer block も減らします。1920x1080 は 16 GB の GPU で最後まで処理でき、1 フレームあたりの時間は 1280x720 の約 3 倍でした（下の表）。1920x1080 を超える動画は実行していません。
+- **VRAM の空きに合わせた分割**: window の encode と decode は、始める前に GPU の空きを見て、1 回で計算するか、時間方向に 16 フレームずつ分けて計算するかを選びます。1280x720 のフレーム全体は、window 1 つの decode に 8.6 GiB を使い、16 GB のカードでは余裕がわずかです。compose の間にほかのプログラム（ブラウザーなど）が VRAM を使って空きが減ると、その window から分けた計算に切り替えて処理を続けます（「既知の制限」の節）。分けても足りずに止まった場合は、同じコマンドをもう一度実行すると、保存済みの window を使って compose だけをやり直します。
 - **場面の切り替わり**: 場面ごとに 1 本のトラックにします。window は場面をまたがないので、前の場面のフレームは混ざりません。
 - **30 fps を超える動画**: 通常の LTX の処理と同じく、既定では 59.94 fps の動画を 29.97 fps に間引いて処理します（出力も 29.97 fps です）。
 - **併用できないもの**: LTX 以外の復元モデル、`--secondary-restoration`、`--ltx-large-canvas`、`--segments auto`、`--upscale-order before`、VR の動画（左右 2 画面）。どれもエラーで止まります。`--segments` の範囲指定は使えます。
@@ -338,7 +339,7 @@ Windows:
 - **速度テスト**: 長い動画（2090 フレーム以上）を初めて処理するとき、jasna は LTX の速度テストを先に走らせます。フレーム全体の復元は canvas の大きさごとに別の記録を持つので、通常の実行の記録があっても、その大きさで最初の 1 回は走ります（960x720 で 26 秒）。通常の実行の記録は書き換えません。
 - **`--upscale`（復元の後の拡大）、`--frame-generation`、`--ltx-fast`、diffusion VAE、`--ltx-trial`** との組み合わせは、止めていませんが実行していません。
 
-**時間と VRAM**（Linux、RTX 5080 16 GB、`kiyo-ltx-v1.2` の INT8、2026-12-20）:
+**時間と VRAM**（Linux、RTX 5080 16 GB、`kiyo-ltx-v1.2` の INT8、2026-12-20。30,509 フレームと 1920x1080 の行は 2026-12-30）:
 
 | 入力 | canvas | フレーム数（window） | 全体の時間 | encode（秒 / window） | denoise（秒 / window-step） | decode（秒 / window） |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -347,11 +348,19 @@ Windows:
 | 1280x720、59.94 fps（1529 フレームを 765 に間引き） | 1280x736 | 765（8） | 106 秒 | 1.77 | 4.31 | 2.62 |
 | 960x720、30 fps、場面の切り替わり 10 | 1024x736 | 2869（34） | 315 秒（速度テストの 26 秒を含む） | 1.41 | 3.13 | 2.09 |
 | 640x480、24 fps | 768x480 | 359（4） | 24 秒 | 0.69 | 1.20 | 1.04 |
+| 1280x720、30 fps、17 分 | 1280x736 | 30,509（295） | 3,904 秒 | 1.77 | 4.36 | 2.64 |
+| 1920x1080、30 fps | 1920x1088 | 602（6） | 250 秒 | 5.47 | 14.68 | 7.12 |
+| 1920x1080、30 fps、17 分 | 1920x1088 | 31,446（303） | 13,066 秒（速度テストの 100 秒を含む） | 5.51 | 15.00 | 7.14 |
 
 512 px の canvas の denoise は 0.82 秒 / window-step なので、1280x720 のフレーム全体は 1 window あたり約 5 倍の時間が掛かります。
 カード全体の VRAM の最大（jasna のログの値）は 13.8 から 15.5 GB で、カードの総量（15.5 GB）にほぼ達します。
 48 ブロック中 38 から 41 ブロックが常駐しました。
 メモリ不足のエラーと確保のやり直しは出ていません。
+
+1920x1080 の 2 行では、全 window の encode と decode が 16 フレームずつの分割になり、48 ブロック中 32 ブロックが常駐しました。
+プロセスの VRAM の最大は 14.2 GiB、カード全体の最大は 15.9 GiB です。
+31,446 フレームの実行では、window の encode の確保が 1 回断られ、16 フレームずつのやり直しで続きました。
+1 フレームあたりの時間は 0.42 秒で、1280x720 の 17 分の動画（0.13 秒）の約 3.2 倍です。
 
 ## 変換の中身
 
@@ -378,7 +387,7 @@ gate の射影には LoRA が掛からず、共有の transformer のままで�
 
 - **`position_fps`**（`jasna/ltx/sampler.py`、`jasna/ltx/transformer.py`）: モデルファイルのメタデータに `position_fps` があれば、時間位置をそのフレームレートで計算します。無ければ upstream と同じ 24 です。このキーはこのフォーク独自のものです。
 - **設定タグ**（`jasna/settings_tag.py`、`jasna/ltx/model_files.py`）: 変換後のファイルは upstream の 2-step モデルのファイル名で置くので、出力に書く設定タグの `weights` だけでは upstream の重みと区別できません。変換器はメタデータ `converted_from` に出所を書き、ランタイムはそれがあればタグの `weights_release`（upstream のリリース名）の代わりに `weights_source` として書きます。例: v1 は `"weights_source":"kukkiri kiyo-ltx-v1-transformer.safetensors (plain int8 -> ConvRot int8)"`、v1.1 は `"weights_source":"kukkiri ltx-2.5-22b-distilled-transformer-int8.safetensors + kiyo-ltx-v1.1-lora.safetensors (plain int8 + LoRA -> ConvRot int8)"`（v1.2 では LoRA のファイル名が `kiyo-ltx-v1.2-lora.safetensors` になります）。
-- **conv VAE**（`jasna/models/ltx_vae/conv_video_decoder.py`、`loader.py`）: VAE の config が `CausalVideoAutoencoder` のとき、encoder は既存のものを使い、decoder は ltx-core から移植した畳み込み decoder を使います。window 全体を 1 回で decode します。bf16 で動く GPU（SM 8.0 以降）では、encoder と同じく形を固定して `torch.compile` でコンパイルします。最初の decode にはコンパイルの時間が十数秒かかります（RTX 5080）。結果は torch のコンパイルのキャッシュに残るので、次の実行からは最初の decode が 2〜3 秒で済みます。fp32 で動く GPU（SM 8.0 より前）ではコンパイルしません。
+- **conv VAE**（`jasna/models/ltx_vae/conv_video_decoder.py`、`loader.py`）: VAE の config が `CausalVideoAutoencoder` のとき、encoder は既存のものを使い、decoder は ltx-core から移植した畳み込み decoder を使います。GPU の空きが足りるときは window 全体を 1 回で decode し、足りないときは時間方向に分けて decode します（「既知の制限」の節）。bf16 で動く GPU（SM 8.0 以降）では、encoder と同じく形を固定して `torch.compile` でコンパイルします。最初の decode にはコンパイルの時間が十数秒かかります（RTX 5080）。結果は torch のコンパイルのキャッシュに残るので、次の実行からは最初の decode が 2〜3 秒で済みます。fp32 で動く GPU（SM 8.0 より前）ではコンパイルしません。分けた decode はコンパイルしません。
 
 ## 状態
 
@@ -402,7 +411,21 @@ gate の射影には LoRA が掛からず、共有の transformer のままで�
 
 - **frozen build では使えません。** 平文のモデルファイルを読むのは開発インストールだけです。
 - **NVFP4 のファイルは、較正なしの最近接丸めで作ります。** upstream が NVFP4 のファイルをどう作っているかは公開されていないので、ここでの `--ltx-fast` の画質から upstream のものは推し量れません。
-- **conv decoder は window を分割しません。** diffusion decoder にあるタイル分割と、メモリ不足時の再試行の対象外です。16 GB の GPU では 768 px の canvas でも足りましたが、それより小さい GPU では確認していません。
+- **conv decoder にタイル分割はありません。** 空間方向には分けず、時間方向にだけ分けます。decode の前に GPU の空きを見て、window 全体の decode が収まる見積もり（出力の 1 フレームの 1 画素あたり 85 B）なら 1 回で decode し、収まらなければ層ごとに 16 フレームずつ計算します。16 フレームずつでも収まらない見積もりのときは 8、4、2 フレームへ減らします。GPU が確保を断ったときも、同じ順に減らしてやり直します。2 フレームでも足りなければ、メモリ不足のエラーで止まります。
+  - 画素は 1 回の decode と丸めの範囲で一致します。1280x736 の window（bf16）では、コンパイルなしの 1 回の decode との差が 58 から 59 dB、最大 2 階調でした。コンパイルした decode とコンパイルなしの decode の差は 54.8 dB、最大 3 階調です。
+  - 121 フレームの window の decode が使うメモリの最大（重みの 0.8 GiB を除く）と時間は、次のとおりです（RTX 5080）。
+
+    | canvas | 1 回 | 16 フレームずつ | 8 フレームずつ | 2 フレームずつ |
+    | --- | ---: | ---: | ---: | ---: |
+    | 1280x736 | 8.6 GiB、2.5 秒 | 3.0 GiB、3.1 秒 | 2.5 GiB、3.3 秒 | 2.0 GiB、4.4 秒 |
+    | 1920x1088 | 16 GB の GPU には収まらない | 6.7 GiB、7.0 秒 | 5.5 GiB、7.4 秒 | 4.5 GiB、10.2 秒 |
+
+  - 一度断られると、空きがそのときより増えるまで、同じ大きさの window は初めから分けて decode します。
+  - 確認は Linux（RTX 5080）で行いました。16 GB の GPU では 768 px の canvas と 1280x736 の canvas が 1 回の decode で足り、1920x1088 の canvas は全 window が 16 フレームずつの decode になりました。1280x736 の canvas で、compose の開始時に別のプロセスが VRAM を 2.9 GiB 取った場合は、最初の window の 1 回の decode が断られ、その window から 16 フレームずつの decode に切り替わって完走しました（13 window、1 window 3.2 秒）。16 GB より小さい GPU では確認していません。
+- **window の encode も、VRAM の空きに合わせて分けます**（`jasna/models/ltx_vae/window_encode_modi.py`）。encode の前に GPU の空きを見て、window 全体の encode が収まる見積もり（640 MiB と、入力の 1 フレームの 1 画素あたり 63 B）なら 1 回で encode し、収まらなければ 16 フレームずつ encode します（encoder は前のフレームだけを参照するので、前の塊の最後の 2 フレームを各層で引き継ぎます）。GPU が確保を断ったときは、16、8 フレームへ減らしてやり直します。LTX の処理全体に効きますが、512 px と 768 px の canvas の window は見積もりが 2.5 GiB と 4.8 GiB なので、空きがそれより少ないときだけ分かれます。
+  - 121 フレームの window の encode が使うメモリの最大（重みを除く）と時間は、1280x736 で 1 回が 6.4 GiB、1.8 秒、16 フレームずつが 2.3 GiB、2.5 秒、1920x1088 で 16 フレームずつが 5.1 GiB、5.5 秒です（RTX 5080）。
+  - 1280x736 の window で、16 フレームずつの encode とコンパイルした 1 回の encode の latent の差は、平均 0.005 でした（latent の二乗平均平方根は 0.97）。この差はコンパイルの有無によるものです。コンパイルしない 1 回の encode と比べると、コンパイルした 1 回の encode の差は平均 0.005、16 フレームずつの encode の差は平均 0.0003 でした。
+  - fp32 で動く GPU の encoder と、CUDA 以外のデバイスは、これまでどおりです。
 - **学習時と window の長さが違います。** kukkiri は 97 フレームのクリップで学習していますが、jasna は 121 フレームの window で処理します。静止画では破綻が見えませんでしたが、時間方向への影響は調べていません。
 - **再量子化の誤差が乗ります。** 配布されている重みがすでに INT8 なので、変換後の重みは 2 回分の丸めを含みます。[bf16 の base から変換する](#5-bf16-の-base-から変換する)と、これを避けられます。
 
