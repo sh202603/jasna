@@ -23,7 +23,8 @@ import numpy as np
 
 from jasna.ltx.camera import PLAN_CANVAS, WINDOW_FRAMES, CropFrame
 from jasna.ltx.plan import BASICVSRPP_CANVAS, LARGE_CANVAS, TrackPlan
-from jasna.ltx.windows import Window, window_frames, window_starts
+from jasna.ltx.windows import LATENT_FRAMES, Window, window_frames, window_starts
+from jasna.memory_costs import DENOISE_ACTIVATION_RESERVE
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +38,11 @@ latent frames, so the tokens of one frame must be a multiple of 8."""
 
 SQUARE_CANVASES = (BASICVSRPP_CANVAS, PLAN_CANVAS, LARGE_CANVAS)
 
-CHECKED_CANVAS_PIXELS = 1280 * 736
-"""The largest canvas checked on a 16 GB GPU (720p). ``warn_above_checked_size`` names it."""
+ONE_PASS_CANVAS_PIXELS = 1280 * 736
+"""The largest canvas whose windows a 16 GB GPU encodes and decodes in one pass (720p)."""
+
+CHECKED_CANVAS_PIXELS = 1920 * 1088
+"""The largest canvas run on a 16 GB GPU (1080p). ``warn_of_large_frame`` names it."""
 
 _EXTRA_STEPS = 8
 """Rows or columns of tokens added at most: 8 more of either always reach a multiple of 8."""
@@ -126,24 +130,45 @@ def decode_gib(frame_h: int, frame_w: int) -> float:
     return 0.8 + 2.4 * canvas_h * canvas_w / (PLAN_CANVAS * PLAN_CANVAS)
 
 
-def warn_above_checked_size(frame_h: int, frame_w: int, total_bytes: int | None) -> None:
-    """A warning for a frame above the size checked on a 16 GB GPU: the job goes on, since a
-    larger card may hold it, and runs out of GPU memory where it does not."""
+DENOISE_ACTIVATION_BASE_BYTES = 256 << 20
+DENOISE_ACTIVATION_BYTES_PER_TOKEN = 80_000
+"""The denoise's activations for one full window: a base plus bytes per token (latent and reference),
+from an RTX 5080's INT8 windows of 121 frames (0.77 GiB at 512x512, 1.48 at 768x768, 1.73 at 960x736,
+2.24 at 1280x736: 0.2 GiB plus 74 kB a token) with a margin."""
+
+
+def denoise_activation_bytes(frame_h: int, frame_w: int) -> int | None:
+    """VRAM the resident transformer blocks leave for the denoise of a full window of this frame,
+    None where the fixed reserve covers it (up to 1280x736). 1920x1088 gets 5.1 GiB: with the fixed
+    3 GiB 40 of 48 blocks stayed resident and the first window ran out of memory."""
     canvas_h, canvas_w = canvas_size(frame_h, frame_w)
-    if canvas_h * canvas_w <= CHECKED_CANVAS_PIXELS:
+    tokens = 2 * LATENT_FRAMES * (canvas_h // 32) * (canvas_w // 32)
+    needs = DENOISE_ACTIVATION_BASE_BYTES + tokens * DENOISE_ACTIVATION_BYTES_PER_TOKEN
+    return needs if needs > DENOISE_ACTIVATION_RESERVE.bytes else None
+
+
+def warn_of_large_frame(frame_h: int, frame_w: int, total_bytes: int | None) -> None:
+    """A warning for a frame above the size a 16 GB GPU handles a window of in one pass: the job goes
+    on. A card that does not hold a window's one-pass encode and decode runs them in chunks
+    (``window_encode_modi``, ``conv_video_decoder.decode_in_time_chunks``), and the denoise keeps
+    fewer blocks resident. Above the largest size that was run, the warning says so."""
+    canvas_h, canvas_w = canvas_size(frame_h, frame_w)
+    if canvas_h * canvas_w <= ONE_PASS_CANVAS_PIXELS:
         return
     card = "" if total_bytes is None else f" (this GPU has {total_bytes / 2**30:.1f} GiB)"
+    unchecked = "" if canvas_h * canvas_w <= CHECKED_CANVAS_PIXELS else " Frames above 1920x1080 have not been run."
     logger.warning(
-        "LTX full frame: %dx%d is restored on a %dx%d canvas, above the 1280x736 checked on a 16 GB GPU. "
-        "One window's decode alone takes about %.0f GiB of VRAM%s; the job stops with an out of memory "
-        "error if the GPU cannot hold it.",
-        frame_w, frame_h, canvas_w, canvas_h, decode_gib(frame_h, frame_w), card,
+        "LTX full frame: %dx%d is restored on a %dx%d canvas. One window's one-pass decode takes about %.0f GiB "
+        "of VRAM%s; a GPU that cannot hold it encodes and decodes the windows in chunks and streams more "
+        "transformer blocks from RAM, which is slower (1920x1080 on a 16 GB GPU takes about 3 times as long a "
+        "frame as 1280x720).%s",
+        frame_w, frame_h, canvas_w, canvas_h, decode_gib(frame_h, frame_w), card, unchecked,
     )
 
 
 def check_video(stereo, frame_h: int, frame_w: int, device) -> None:
     """What a full-frame job checks once its video is known: stereo VR is refused (each eye would
-    need a plan of its own), and a frame above the checked size gets its warning."""
+    need a plan of its own), and a large frame gets its warning."""
     import torch
 
     from jasna.media.probe import UnsupportedVideoError
@@ -151,7 +176,7 @@ def check_video(stereo, frame_h: int, frame_w: int, device) -> None:
     if stereo is not None:
         raise UnsupportedVideoError("--ltx-full-frame does not restore stereo VR video")
     total_bytes = torch.cuda.get_device_properties(device).total_memory if device.type == "cuda" else None
-    warn_above_checked_size(frame_h, frame_w, total_bytes)
+    warn_of_large_frame(frame_h, frame_w, total_bytes)
 
 
 def restores_without_detector(config, segments) -> bool:

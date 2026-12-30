@@ -243,6 +243,9 @@ class ModelRuntime:
         self._ahead: Future[None] | None = None
         self._restarts = 0
         self._low_memory = False
+        self.denoise_activation_reserve: int | None = None
+        """+modi: VRAM the resident blocks leave for the denoise's activations, when a job needs more than
+        the fixed reserve (a full frame above 720p); set before ``load_transformer``."""
         self._encoded = False
 
     def restart_after(self, error: BaseException, *, denoising: bool) -> bool:
@@ -395,6 +398,8 @@ class ModelRuntime:
             with self._timed_load("transformer"):
                 log_process_memory("app before transformer")
                 options = {"low_memory": True} if self._low_memory else {}
+                if self.denoise_activation_reserve is not None:  # +modi
+                    options["activation_reserve"] = self.denoise_activation_reserve
                 if self.protected:
                     info, _ = self.request("load_transformer", {"free_bytes": self._free_bytes_for_worker(), **options}, [])
                     logger.info("LTX blocks: %d of %d on the GPU, the rest stream from RAM", info["resident"], info["count"])
@@ -654,6 +659,8 @@ class WorkerBackend:
                 log_process_memory("worker before transformer")
                 free_vram = free_vram_beside_parent(self.device, params["free_bytes"])
                 options = {"low_memory": True} if params.get("low_memory") else {}
+                if params.get("activation_reserve") is not None:  # +modi
+                    options["activation_reserve"] = params["activation_reserve"]
                 self.transformer = LtxTransformer(self._transformer_source(), self.device, free_vram, **options)
             return {"steps": len(self.transformer.conditions), "resident": self.transformer.blocks.resident,
                     "count": self.transformer.blocks.count}, []

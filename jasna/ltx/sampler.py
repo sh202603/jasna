@@ -47,9 +47,12 @@ PINNED_CHUNK_BYTES = 64 << 20
 _ADALN_PREFIXES = ("adaln_single.", "prompt_adaln_single.")
 
 
-def resident_block_count(sizes: list[int], usable_vram: Callable[[int], int]) -> int:
-    """How many leading blocks stay in VRAM; ``usable_vram(limit)`` checks at most ``limit`` bytes."""
-    reserve = DENOISE_ACTIVATION_RESERVE.bytes + 2 * max(sizes)
+def resident_block_count(
+    sizes: list[int], usable_vram: Callable[[int], int], activation_reserve: int = DENOISE_ACTIVATION_RESERVE.bytes,
+) -> int:
+    """How many leading blocks stay in VRAM; ``usable_vram(limit)`` checks at most ``limit`` bytes.
+    +modi: ``activation_reserve`` is what they leave for the denoise's activations."""
+    reserve = activation_reserve + 2 * max(sizes)
     # Probe only what all-resident needs, so the GUI preview/decoder/encoder keep their VRAM.
     budget = usable_vram(sum(sizes) + reserve) - reserve
     resident, used = 0, 0
@@ -231,11 +234,13 @@ class LtxTransformer:
 
     def __init__(
         self, source: TransformerSource, device: torch.device, free_vram: Callable[[torch.device], GpuReading],
-        *, low_memory: bool = False,
+        *, low_memory: bool = False, activation_reserve: int | None = None,
     ) -> None:
         self.device = device
         self._free_vram = free_vram
         self._low_memory = low_memory
+        # +modi: a full frame above 720p needs more than the fixed reserve (full_frame.denoise_activation_bytes)
+        self._activation_reserve = activation_reserve or DENOISE_ACTIVATION_RESERVE.bytes
         self.top: dict[str, torch.Tensor] = {}
         self.conditions: list[T.StepConditioning] = []
         self.context: torch.Tensor | None = None
@@ -284,13 +289,13 @@ class LtxTransformer:
             probed.append(allocatable_bytes(self.device, min(free, limit)) if self.device.type == "cuda" else free)
             return probed[-1]
 
-        resident = resident_block_count(sizes, allocatable)
+        resident = resident_block_count(sizes, allocatable, self._activation_reserve)
         if self._low_memory:
             # Leave more room for one window only to the extent that RAM can hold the extra weights.
             fewest = fewest_resident_blocks(sizes, stream_budget(committable_bytes(), sys.platform))
             resident = min(resident, max(fewest, REFUSAL_RETRY_SHARE.of(resident)))
         log_memory_decision("resident blocks", f"{resident}/{len(sizes)} resident", **reading.figures(),
-                            allocatable=probed[0], reserve=DENOISE_ACTIVATION_RESERVE.bytes, slots=2 * max(sizes),
+                            allocatable=probed[0], reserve=self._activation_reserve, slots=2 * max(sizes),
                             blocks=sum(sizes))
         return resident
 

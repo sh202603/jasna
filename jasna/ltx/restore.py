@@ -685,6 +685,8 @@ def _run_passes(
     )
     if pending_tracks:
         progress.begin("denoise")
+        if render.full_frame:  # +modi: a canvas above 720p leaves the activations more than the fixed reserve
+            runtime.denoise_activation_reserve = whole_frame.denoise_activation_bytes(render.frame_h, render.frame_w)
         while True:
             transformer = runtime.load_transformer()
             blocks = (transformer.blocks.resident, transformer.blocks.count)

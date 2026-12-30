@@ -264,7 +264,7 @@ def test_stereo_video_is_refused():
         full_frame.check_video(object(), 1080, 3840, torch.device("cpu"))
 
 
-def test_a_frame_above_the_checked_size_is_warned_about_and_goes_on(caplog):
+def test_a_frame_above_720p_is_warned_about_and_goes_on(caplog):
     with caplog.at_level(logging.WARNING, logger=full_frame.logger.name):
         full_frame.check_video(None, 720, 1280, torch.device("cpu"))
         assert not caplog.records
@@ -273,6 +273,16 @@ def test_a_frame_above_the_checked_size_is_warned_about_and_goes_on(caplog):
     (record,) = caplog.records
     assert "1920x1080 is restored on a 1920x1088 canvas" in record.getMessage()
     assert "about 20 GiB" in record.getMessage()
+    assert "have not been run" not in record.getMessage()
+
+
+def test_a_frame_above_1080p_is_told_that_its_size_was_not_run(caplog):
+    with caplog.at_level(logging.WARNING, logger=full_frame.logger.name):
+        full_frame.check_video(None, 2160, 3840, torch.device("cpu"))
+
+    (record,) = caplog.records
+    assert "3840x2160 is restored on a 3840x2176 canvas" in record.getMessage()
+    assert "Frames above 1920x1080 have not been run." in record.getMessage()
 
 
 # --- the option ---
@@ -394,3 +404,22 @@ def test_the_fingerprint_of_a_job_without_the_option_has_no_trace_of_it(tmp_path
     inputs = job_inputs(config, source, tmp_path / "out.mp4", video_metadata(), None)
 
     assert "ltx_full_frame" not in inputs["settings"] and "full_frame" not in inputs["latents"]
+
+
+def test_the_denoise_reserve_is_the_fixed_one_up_to_720p_and_grows_with_the_canvas_above() -> None:
+    from jasna.memory_costs import DENOISE_ACTIVATION_RESERVE
+
+    fixed = DENOISE_ACTIVATION_RESERVE.bytes
+    assert [full_frame.denoise_activation_bytes(h, w) for h, w in ((480, 640), (720, 960), (720, 1280))] == [None] * 3
+    tokens_1088p = 2 * 16 * 34 * 60
+    assert full_frame.denoise_activation_bytes(1080, 1920) == (256 << 20) + tokens_1088p * 80_000 > fixed
+    # the measured 2.24 GiB of a 1280x736 window sits under its estimate, which the fixed reserve covers
+    assert 2.24 * 2**30 < (256 << 20) + 2 * 16 * 23 * 40 * 80_000 < fixed
+
+
+def test_resident_blocks_leave_the_reserve_they_are_given() -> None:
+    from jasna.ltx.sampler import resident_block_count
+
+    sizes = [100] * 10
+    assert resident_block_count(sizes, lambda limit: min(limit, 800), activation_reserve=300) == 3
+    assert resident_block_count(sizes, lambda limit: min(limit, 800), activation_reserve=100) == 5
