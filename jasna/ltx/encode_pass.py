@@ -28,6 +28,7 @@ from jasna.ltx.inference import (
     vae_pixels,
 )
 from jasna.ltx.plan import TrackPlan
+from jasna.models.ltx_vae.window_encode_modi import encode_window
 from jasna.ltx.windows import Window, latent_frames, window_work
 from jasna.ltx.progress import StageBar
 from jasna.ltx.resume_files import LatentStore, saved_pts
@@ -273,8 +274,11 @@ class _WindowEncodes:
         self, store: LatentStore, window: Window, window_pixels: torch.Tensor, cropped: torch.cuda.Event | None
     ) -> None:
         with torch.cuda.stream(self._stream), self._bar.window(window.canvas, window_pixels.shape[1]), torch.inference_mode():
-            pixels = vae_pixels(self._cropped_pixels(window_pixels, cropped, self._stream), self._device).unsqueeze(0)
-            latent = _own_latent_frames(self._encoder(pixels), window, window_pixels.shape[1]).cpu()
+            pixels = self._cropped_pixels(window_pixels, cropped, self._stream)
+            # +modi: in chunks when the free memory does not hold a one-pass encode
+            encoded = encode_window(
+                self._encoder, pixels, lambda frames: vae_pixels(frames, self._device).unsqueeze(0), self._device)
+            latent = _own_latent_frames(encoded, window, window_pixels.shape[1]).cpu()
         self._save(store, window, latent)
 
     def _restore(

@@ -2,6 +2,7 @@
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import torch
@@ -118,6 +119,18 @@ class CarriedFrames:
         self._frames[conv] = frames[:, :, 1 - conv.time_kernel_size:].clone()
         return frames
 
+    def carried_into(self, conv: "CausalConv3d", x: torch.Tensor) -> torch.Tensor | None:
+        """+modi: the frames ``conv`` carried into this chunk, None in a window's first one; keeps
+        ``x``'s last frames. For a kernel that pads a window's start itself (``conv_triton``)."""
+        previous = self._frames.get(conv)
+        keep = conv.time_kernel_size - 1
+        if x.shape[2] >= keep:
+            frames = x
+        else:
+            frames = conv.first_frame_padded(x) if previous is None else torch.concatenate((previous, x), dim=2)
+        self._frames[conv] = frames[:, :, -keep:].clone()
+        return previous
+
 
 class CausalConv3d(nn.Module):
     """3x3x3 conv; time is padded causally by repeating the first frame. In fp16 it can run on
@@ -150,6 +163,18 @@ class CausalConv3d(nn.Module):
         if self.conv.weight.dtype != torch.float16:
             return None
         if self.triton_launch is not None:
+            # +modi: in a later chunk of a chunked encode the kernel's own padding (the first frame
+            # twice) lands in front of the carried frames, and the two outputs it feeds are dropped.
+            carried = None if self.carried is None else self.carried.carried_into(self, x)
+            if carried is not None:
+                x = torch.concatenate((carried, x), dim=2)
+                if residual is not None:
+                    residual = torch.concatenate((residual[:, :, :1],) * carried.shape[2] + (residual,), dim=2)
+                out = torch.ops.jasna.causal_conv3d(
+                    x.contiguous(memory_format=torch.channels_last_3d), self.conv.weight, self.conv.bias,
+                    None if residual is None else residual.contiguous(memory_format=torch.channels_last_3d),
+                    self.triton_launch.arguments())
+                return out[:, :, carried.shape[2]:]
             if residual is not None:
                 residual = residual.contiguous(memory_format=torch.channels_last_3d)
             return torch.ops.jasna.causal_conv3d(x.contiguous(memory_format=torch.channels_last_3d), self.conv.weight,
@@ -340,7 +365,16 @@ class VideoEncoder(nn.Module):
         """fp16 for the high-resolution layers (nearly all the FLOPs), fp32 for the tail."""
         return self.float().to_fp16_head(FP16_DOWN_BLOCKS)
 
-    def forward(self, sample: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        sample: torch.Tensor,
+        *,
+        chunk_frames: int | None = None,
+        prepare: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        """+modi: ``chunk_frames`` encodes this window in chunks (``encode_chunks``) whatever the
+        encoder's own setting; ``prepare`` then turns each chunk of ``sample`` into the pixels in
+        [-1, 1], so a window can stay uint8 until its chunk is encoded."""
         temporal_factor = self.video_scale_factors.time
         frames_count = sample.shape[2]
         if ((frames_count - 1) % temporal_factor) != 0:
@@ -353,8 +387,9 @@ class VideoEncoder(nn.Module):
             )
             sample = sample[:, :, :-frames_to_crop, ...]
 
-        if self.chunk_frames is not None:
-            return encode_chunks(self, sample, self.chunk_frames).to(torch.bfloat16)
+        chunk_frames = chunk_frames or self.chunk_frames
+        if chunk_frames is not None:
+            return encode_chunks(self, sample, chunk_frames, prepare).to(torch.bfloat16)
         encode = _encode_cropped if sample.is_cuda else encode_cropped
         return encode(self, sample.to(_weight_dtype(self.conv_in))).to(torch.bfloat16)
 
@@ -405,9 +440,16 @@ def encode_cropped(encoder: VideoEncoder, sample: torch.Tensor) -> torch.Tensor:
 _encode_cropped = encode_cropped
 
 
-def encode_chunks(encoder: VideoEncoder, sample: torch.Tensor, frames: int) -> torch.Tensor:
+def encode_chunks(
+    encoder: VideoEncoder,
+    sample: torch.Tensor,
+    frames: int,
+    prepare: Callable[[torch.Tensor], torch.Tensor] | None = None,
+) -> torch.Tensor:
     """Latent means of ``sample`` (``1 + 8k`` frames) encoded eagerly in chunks of ``frames`` after a first
-    chunk of ``1 + frames``, each continuing from the frames the previous chunk carried."""
+    chunk of ``1 + frames``, each continuing from the frames the previous chunk carried. +modi: ``prepare``
+    turns a chunk of ``sample`` into the encoder's input."""
+    prepare = prepare or (lambda chunk: chunk)
     total = sample.shape[2]
     bounds = [0, *range(1 + frames, total, frames), total]
     carried = CarriedFrames()
@@ -416,7 +458,8 @@ def encode_chunks(encoder: VideoEncoder, sample: torch.Tensor, frames: int) -> t
         conv.carried = carried
     try:
         dtype = _weight_dtype(encoder.conv_in)
-        latents = [encode_cropped(encoder, sample[:, :, start:stop].to(dtype)) for start, stop in zip(bounds, bounds[1:])]
+        latents = [encode_cropped(encoder, prepare(sample[:, :, start:stop]).to(dtype))
+                   for start, stop in zip(bounds, bounds[1:])]
     finally:
         for conv in convs:
             conv.carried = None

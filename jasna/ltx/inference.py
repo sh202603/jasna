@@ -30,6 +30,9 @@ from jasna.ltx.model_files import LtxModelFiles, PlaceholderTensors
 from jasna.ltx.sampler import LtxTransformer, TransformerSource
 from jasna.memory_costs import GPU_WINDOWS_MIN_FREE
 from jasna.models.ltx_vae import decode_latent, load_video_decoder, load_video_encoder
+from jasna.models.ltx_vae.conv_video_decoder import ConvVideoDecoder
+from jasna.models.ltx_vae.loader import decode_conv_latent
+from jasna.models.ltx_vae.window_encode_modi import encode_window
 from jasna.pixels import to_uint8
 from jasna.tensor_utils import half_dtype
 
@@ -82,6 +85,12 @@ def vae_pixels(pixels: torch.Tensor, device: torch.device) -> torch.Tensor:
     return pixels.to(device).float().div_(127.5).sub_(1.0).to(half_dtype(device))
 
 
+def encoded_window(encoder, pixels: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """+modi: ``encoder``'s latent of one window of uint8 pixels ``[3, F, H, W]``, encoded in chunks
+    when the GPU's free memory does not hold the one-pass encode (``window_encode_modi``)."""
+    return encode_window(encoder, pixels, lambda frames: vae_pixels(frames, device).unsqueeze(0), device)
+
+
 def _all_finite(tensor: torch.Tensor) -> bool:
     # aminmax propagates NaNs without allocating a mask the size of the decoded window.
     return all(map(math.isfinite, torch.stack(torch.aminmax(tensor)).tolist()))
@@ -94,7 +103,19 @@ def decoded_frames(
     on ``device``."""
     generator = torch.Generator(device=device).manual_seed(seed)
     latent = latent.to(device)
+    if isinstance(decoder, ConvVideoDecoder):
+        # +modi: uint8 a run of frames at a time; the conv decoder may compute the window in such runs.
+        def finish(video: torch.Tensor) -> torch.Tensor:
+            _require_finite(video, latent, decoder)
+            return to_uint8(((video + 1.0) / 2.0).float())
+
+        return decode_conv_latent(decoder, latent, free_bytes, finish)[0].permute(1, 0, 2, 3).contiguous()
     video = decode_latent(decoder, latent, free_bytes, generator, limit_cache=limit_cache)
+    _require_finite(video, latent, decoder)
+    return to_uint8(((video + 1.0) / 2.0)[0].float()).permute(1, 0, 2, 3).contiguous()
+
+
+def _require_finite(video: torch.Tensor, latent: torch.Tensor, decoder) -> None:
     if not _all_finite(video):
         if not _all_finite(latent):
             detail = "non-finite decoder input"
@@ -106,7 +127,6 @@ def decoded_frames(
             f"LTX decoder produced non-finite pixels ({detail}). "
             "Start the same video again to continue from the saved work."
         )
-    return to_uint8(((video + 1.0) / 2.0)[0].float()).permute(1, 0, 2, 3).contiguous()
 
 
 def protected_bundle(files: LtxModelFiles) -> bool:
@@ -623,7 +643,7 @@ class WorkerBackend:
         elif op == "encode":
             if self.encoder is None:
                 raise RuntimeError("LTX encoder is not loaded")
-            latent = self.encoder(vae_pixels(tensors[0], self.device)).to("cpu").contiguous()
+            latent = encoded_window(self.encoder, tensors[0][0], self.device).to("cpu").contiguous()  # +modi
             log_process_memory("worker during encode")
             return {}, [latent]
         elif op == "prepare_transformer":

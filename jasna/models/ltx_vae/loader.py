@@ -21,7 +21,16 @@ from jasna.ltx.host_tensors import read_host_tensors, zero_tensors
 from jasna.ltx.kernel_policy import gpu_architecture
 from jasna.ltx.model_files import open_tensors
 from jasna.memory_costs import DECODE_TILE_SAFETY, REFUSAL_RETRY_SHARE
-from jasna.models.ltx_vae.conv_video_decoder import ConvVideoDecoder, compile_conv_video_decoder, decode_window
+from jasna.models.ltx_vae.conv_video_decoder import (
+    CHUNK_FRAMES,
+    MIN_CHUNK_FRAMES,
+    ConvVideoDecoder,
+    chunk_frames_within,
+    compile_conv_video_decoder,
+    decode_in_time_chunks,
+    decode_window,
+    one_pass_bytes,
+)
 from jasna.models.ltx_vae.diffusion_tiling import decode_share_after
 from jasna.models.ltx_vae.diffusion_video_decoder import DiffusionVideoDecoder
 from jasna.models.ltx_vae.tiling import TileSizeConfig
@@ -367,9 +376,7 @@ def decode_latent(
     it lowers none.
     """
     if isinstance(decoder, ConvVideoDecoder):
-        weight = decoder.conv_in.conv.weight
-        sample = latent.to(dtype=weight.dtype, memory_format=torch.channels_last_3d)
-        return decode_window(decoder, sample).to(latent.dtype)
+        return decode_conv_latent(decoder, latent, free_bytes)
     _b, _c, frames, height, width = latent.shape
     scale = decoder.video_downscale_factors
     pixels = (frames - 1) * scale.time + 1, height * scale.height, width * scale.width
@@ -422,6 +429,68 @@ def decode_latent(
                             budget_steps=str(budget_steps), refused_windows=str(updated.refused_windows))
     decoder.budget_shares[canvas] = updated
     return video
+
+
+def decode_conv_latent(
+    decoder: ConvVideoDecoder,
+    latent: torch.Tensor,
+    free_bytes: int,
+    finish: Callable[[torch.Tensor], torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """+modi: the conv decoder's ``(B, 3, F, H, W)`` pixels of a normalized latent, in ``latent``'s
+    dtype. ``finish`` turns them into what the caller keeps, ``CHUNK_FRAMES`` frames at a time: a
+    window's pixels pass through fp32 on their way to uint8, 2.8 GiB for 121 frames of 1920x1088."""
+    weight = decoder.conv_in.conv.weight
+    sample = latent.to(dtype=weight.dtype, memory_format=torch.channels_last_3d)
+    if finish is None:
+        return _decode_conv_window(decoder, sample, free_bytes, None).to(latent.dtype)
+    return _decode_conv_window(decoder, sample, free_bytes, lambda video: finish(video.to(latent.dtype)))
+
+
+def _decode_conv_window(
+    decoder: ConvVideoDecoder,
+    sample: torch.Tensor,
+    free_bytes: int,
+    finish: Callable[[torch.Tensor], torch.Tensor] | None,
+) -> torch.Tensor:
+    """+modi: the conv decoder's pixels for one window. It has no tiles: the window decodes in one
+    pass when ``free_bytes`` hold it (a 1280x736 window takes 8.6 GiB), else in time chunks of the
+    size that fits (a 1920x1088 window never fits a 16 GB card in one pass; another program can
+    take the room during a compose pass). After a refusal the chunks halve. The budget of a
+    refused pass is kept per latent shape, so the windows that follow go straight to the chunks
+    until more than that is free again: a pass that fails fills the card for a moment, which is
+    when the compose frames beside it run out of memory too."""
+    shape = tuple(sample.shape[2:])
+    refused_at = decoder.refused_budgets.get(shape)
+    needs = one_pass_bytes(sample)
+    one_pass = free_bytes >= needs and (refused_at is None or free_bytes > refused_at)
+    chunk = None if one_pass else chunk_frames_within(decoder, sample, free_bytes)
+    if not one_pass:
+        log_memory_decision("conv decode", f"time chunks of {chunk}", budget=free_bytes, needs=needs,
+                            **({} if refused_at is None else {"refused_at": refused_at}))
+    while True:
+        try:
+            if chunk is not None:
+                return decode_in_time_chunks(decoder, sample, chunk, finish)
+            video = decode_window(decoder, sample)
+            if finish is None:
+                return video
+            frames = video.shape[2]
+            return torch.cat([finish(video[:, :, at : at + CHUNK_FRAMES]) for at in range(0, frames, CHUNK_FRAMES)], dim=2)
+        except (torch.OutOfMemoryError, torch.AcceleratorError) as refused:
+            if not gpu_refused_allocation(refused):
+                raise
+            if chunk is not None and chunk <= MIN_CHUNK_FRAMES:
+                raise refused from None
+        # Out of the handler: the error's traceback held the failed pass's activations.
+        video = None
+        if chunk is None:
+            decoder.refused_budgets[shape] = max(free_bytes, decoder.refused_budgets.get(shape, 0))
+            chunk = chunk_frames_within(decoder, sample, free_bytes)
+        else:
+            chunk = max(MIN_CHUNK_FRAMES, chunk // 2)
+        _free_compile_garbage()
+        logger.warning("LTX could not allocate GPU memory for a window decode. Retrying %d frames at a time.", chunk)
 
 
 @contextlib.contextmanager
